@@ -18,6 +18,13 @@ public class FileTools
     private const string ResoniteAppId = "2519830";
     private const string VrcAppId = "438100";
 
+    /// <summary>
+    /// VRChat's own data directory — where it writes <c>output_log_*.txt</c>. Resolved here because this
+    /// is where the platform differences (Windows LocalLow vs the Proton prefix) are already handled.
+    /// Null when the platform lookup failed.
+    /// </summary>
+    public static string? VrChatDataPath { get; private set; }
+
     static FileTools()
     {
         string? resoPath;
@@ -41,6 +48,7 @@ public class FileTools
         var vrcDataPath = GetVrcDataPath();
         if (vrcDataPath == null)
             return;
+        VrChatDataPath = vrcDataPath;
 
         var vrcPath = Path.Join(vrcDataPath, "Tools", "yt-dlp.exe");
         if (!File.Exists(vrcPath))
