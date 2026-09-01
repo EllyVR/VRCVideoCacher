@@ -13,6 +13,15 @@ public class OpenVRService
 {
     private static readonly ILogger Logger = Program.Logger.ForContext<OpenVRService>();
 
+    /// <summary>
+    /// SteamVR identifies an application by this key, and it keeps one registration and one auto-launch
+    /// setting per key. A fork that reuses upstream's key therefore does not install alongside upstream —
+    /// it takes the registration over, and whichever build ran last decides which binary SteamVR starts.
+    /// Keeping a distinct key lets both be installed, each with its own auto-launch toggle. It must match
+    /// <c>app_key</c> in manifest.vrmanifest.
+    /// </summary>
+    private const string AppKey = "com.github.hayate2789.vrcvideocacher";
+
     public static void Start(string dataPath)
     {
         if (!LaunchArgs.OVR)
@@ -44,12 +53,12 @@ public class OpenVRService
                             }
                             else
                             {
-                                if (OpenVR.Applications.IsApplicationInstalled("com.github.ellyvr.vrcvideocacher"))
+                                if (OpenVR.Applications.IsApplicationInstalled(AppKey))
                                 {
                                     Logger.Information("Startup manifest registered successfully");
 
                                     Logger.Information("{AutoLaunchState} steamvr auto-launch", ConfigManager.Config.StartWithSteamVr ? "Enabling" : "Disabling");
-                                    OpenVR.Applications.SetApplicationAutoLaunch("com.github.ellyvr.vrcvideocacher", ConfigManager.Config.StartWithSteamVr);
+                                    OpenVR.Applications.SetApplicationAutoLaunch(AppKey, ConfigManager.Config.StartWithSteamVr);
                                 }
                                 else
                                 {

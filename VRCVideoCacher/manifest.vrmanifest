@@ -1,7 +1,7 @@
 ﻿{
     "source" : "builtin",
     "applications" : [{
-        "app_key" : "com.github.ellyvr.vrcvideocacher",
+        "app_key" : "com.github.hayate2789.vrcvideocacher",
         "launch_type" : "binary",
         "binary_path_windows": "VRCVideoCacher.exe",
         "binary_path_linux": "VRCVideoCacher",
@@ -9,8 +9,8 @@
         "is_dashboard_overlay" : true,
         "strings": {
             "en_us": {
-                "name": "VRCVideoCacher",
-                "description": "Video Player utility for VRC"
+                "name": "VRCVideoCacher (fork)",
+                "description": "Video Player utility for VRC - personal build with per-world pre-download"
             }
         }
     }]
