@@ -21,8 +21,30 @@ public class ConfigManager
     static ConfigManager()
     {
         Log.Information("Loading config...");
-        ConfigFilePath = Path.Join(Program.DataPath, "Config.json");
+
+        // Deliberately not the release build's Config.json. Both builds share one data directory — and so
+        // the cache, the cookies and yt-dlp, which is the point — but a shared config file does not
+        // survive them being used in turn: the release build deserializes into a model without this
+        // fork's settings and writes it straight back, deleting them with no error anywhere.
+        ConfigFilePath = Path.Join(Program.DataPath, "Config.fork.json");
         Log.Debug("Using config file path: {ConfigFilePath}", ConfigFilePath);
+
+        // First run: start from the release build's settings rather than from defaults, so switching
+        // builds does not silently reset everything the user already configured.
+        var releaseConfigPath = Path.Join(Program.DataPath, "Config.json");
+        if (!File.Exists(ConfigFilePath) && File.Exists(releaseConfigPath))
+        {
+            try
+            {
+                File.Copy(releaseConfigPath, ConfigFilePath);
+                Log.Information("Seeded {ConfigFilePath} from the existing Config.json", ConfigFilePath);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Could not seed the config from {Path}, starting from defaults",
+                    releaseConfigPath);
+            }
+        }
 
         ConfigModel? newConfig = null;
         try
