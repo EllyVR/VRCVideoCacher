@@ -189,10 +189,20 @@ internal sealed class Program
         await VvcConfigService.GetConfig();
         if (ConfigManager.Config.YtdlpAutoUpdate && !LaunchArgs.UseGlobalPath)
         {
-            await Task.WhenAll(
-                YtdlManager.TryDownloadYtdlp(),
-                YtdlManager.TryDownloadDeno()
-            );
+            var ytdlpUpdate = YtdlManager.TryDownloadYtdlp();
+            var denoUpdate = YtdlManager.TryDownloadDeno();
+            // A working yt-dlp can serve requests while a newer one downloads (the swap happens only
+            // once the download is complete), so only a missing or broken one holds up the web server.
+            if (await YtdlManager.IsYtdlpUsable())
+            {
+                _ = ytdlpUpdate.ContinueWith(t => Logger.Error(t.Exception, "Background yt-dlp update failed"),
+                    TaskContinuationOptions.OnlyOnFaulted);
+                await denoUpdate;
+            }
+            else
+            {
+                await Task.WhenAll(ytdlpUpdate, denoUpdate);
+            }
             YtdlManager.StartYtdlUpdaterThread();
             _ = YtdlManager.TryDownloadFfmpeg();
         }

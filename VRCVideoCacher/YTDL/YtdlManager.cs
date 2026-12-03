@@ -176,10 +176,25 @@ public class YtdlManager
             Log.Information("YT-DLP is up to date.");
             return;
         }
-        Log.Information("YT-DLP is outdated. Updating...");
-
-        await DownloadYtdl(json);
+        // The startup update may now still be running in the background when the hourly check fires;
+        // two downloads would fight over the same temp file.
+        if (!await YtdlDownloadLock.WaitAsync(0))
+        {
+            Log.Information("YT-DLP update already in progress.");
+            return;
+        }
+        try
+        {
+            Log.Information("YT-DLP is outdated. Updating...");
+            await DownloadYtdl(json);
+        }
+        finally
+        {
+            YtdlDownloadLock.Release();
+        }
     }
+
+    private static readonly SemaphoreSlim YtdlDownloadLock = new(1, 1);
 
     public static async Task TryDownloadDeno()
     {
@@ -533,25 +548,55 @@ public class YtdlManager
             using var activity = StatusService.Begin(StatusCategory.Provisioning,
                 string.Format(Localizer.Get("StatusDownloading"), "yt-dlp"), key: ToolVerifier.YtDlpKey);
 
+            // Download beside the live binary and swap it in only once complete: writing YtdlPath in
+            // place truncated it first, so a quit mid-download (SteamVR closing takes us with it) left a
+            // broken yt-dlp, which the next start re-downloaded from zero — and on a slow link never finished.
+            var tempPath = YtdlPath + ".download";
+
             async Task DownloadAsync()
             {
-                using var response = await HttpClient.GetAsync(assetVersion.browser_download_url,
-                    HttpCompletionOption.ResponseHeadersRead);
-                response.EnsureSuccessStatusCode();
-                await using var stream = new ProgressStream(
-                    await response.Content.ReadAsStreamAsync(), response.Content.Headers.ContentLength,
-                    activity.Report, DownloadStallTimeout);
-                await using var fileStream = new FileStream(YtdlPath, FileMode.Create, FileAccess.Write, FileShare.None);
-                await stream.CopyToAsync(fileStream);
+                try
+                {
+                    using var response = await HttpClient.GetAsync(assetVersion.browser_download_url,
+                        HttpCompletionOption.ResponseHeadersRead);
+                    response.EnsureSuccessStatusCode();
+                    var expectedLength = response.Content.Headers.ContentLength;
+                    await using (var stream = new ProgressStream(
+                        await response.Content.ReadAsStreamAsync(), expectedLength,
+                        activity.Report, DownloadStallTimeout))
+                    await using (var fileStream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        await stream.CopyToAsync(fileStream);
+                    }
+
+                    var actualLength = new FileInfo(tempPath).Length;
+                    if (expectedLength.HasValue && actualLength != expectedLength.Value)
+                        throw new IOException($"yt-dlp download incomplete: {actualLength} of {expectedLength} bytes");
+                }
+                catch
+                {
+                    TryDeleteFile(tempPath);
+                    throw;
+                }
+            }
+
+            // Windows refuses to replace an exe that is running, so a yt-dlp request in flight fails the
+            // swap; retried on its own so the (possibly slow) download is not repeated.
+            Task SwapInAsync()
+            {
+                File.Move(tempPath, YtdlPath, overwrite: true);
+                return Task.CompletedTask;
             }
 
             try
             {
                 await RetryAsync(DownloadAsync, "yt-dlp download");
+                await RetryAsync(SwapInAsync, "yt-dlp replace");
             }
             catch (Exception ex)
             {
                 Log.Error(ex, "yt-dlp download failed after retries.");
+                TryDeleteFile(tempPath);
                 return;
             }
 
@@ -564,6 +609,23 @@ public class YtdlManager
         }
         throw new Exception("Failed to download YT-DLP");
     }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning("Could not delete {Path}: {Message}", path, ex.Message);
+        }
+    }
+
+    /// <summary>True when the installed yt-dlp exists and runs, i.e. requests can be served without waiting for an update.</summary>
+    public static async Task<bool> IsYtdlpUsable()
+        => File.Exists(YtdlPath) && await CheckIfProcessStarts(YtdlPath);
 
     private static async Task<bool> CheckIfProcessStarts(string path, string arg = "--version")
     {
