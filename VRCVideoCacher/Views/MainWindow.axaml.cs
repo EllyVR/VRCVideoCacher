@@ -28,25 +28,36 @@ public partial class MainWindow : Window
         Opened -= OnWindowOpened;
 
         // Delay slightly to let the main window fully render
-        await Dispatcher.UIThread.InvokeAsync(async () =>
-        {
-            await Task.Delay(500);
-            Program.InitializeUIBackend();
-        });
+        await Task.Delay(500);
+        Program.InitializeUIBackend();
 
-        // Check if we should show the cookie setup wizard
-        // Show if: cookies are enabled, setup not completed, and cookies not already valid
-        if (ConfigManager.Config.YtdlpUseCookies &&
-            !ConfigManager.Config.CookieSetupCompleted &&
-            !Program.IsCookiesEnabledAndValid())
+        await TryShowCookieSetup();
+    }
+
+    private async void OnWindowReopened(object? sender, EventArgs e)
+    {
+        Opened -= OnWindowReopened;
+        await TryShowCookieSetup();
+    }
+
+    private async Task TryShowCookieSetup()
+    {
+        // Delay slightly to let the main window fully render
+        await Task.Delay(500);
+
+        if (!ConfigManager.Config.YtdlpUseCookies ||
+            ConfigManager.Config.CookieSetupCompleted ||
+            Program.IsCookiesEnabledAndValid())
+            return;
+
+        // A hidden window can't own a dialog, wait until it's shown from the tray
+        if (!IsVisible)
         {
-            // Delay slightly to let the main window fully render
-            await Dispatcher.UIThread.InvokeAsync(async () =>
-            {
-                await Task.Delay(500);
-                await ShowCookieSetupDialog();
-            });
+            Opened += OnWindowReopened;
+            return;
         }
+
+        await ShowCookieSetupDialog();
     }
 
     private async Task ShowCookieSetupDialog()
