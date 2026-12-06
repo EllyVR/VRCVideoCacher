@@ -368,7 +368,6 @@ internal static class BgUtilPotProvider
         Log.Debug("[bgutil] {Line}", line);
     }
 
-    // Integrity tokens from different BotGuard variants are told apart by their length
     // Log a summary instead of the raw token.
     private static bool TryLogIntegrityToken(string json)
     {
@@ -381,13 +380,22 @@ internal static class BgUtilPotProvider
 
             var hasFallback = root.TryGetProperty("websafeFallbackToken", out var fallback) &&
                               fallback.ValueKind == JsonValueKind.String;
+            int? ttlSecs = root.TryGetProperty("estimatedTtlSecs", out var ttl) && ttl.TryGetInt32(out var t) ? t : null;
+            int? refreshSecs = root.TryGetProperty("mintRefreshThreshold", out var refresh) && refresh.TryGetInt32(out var r) ? r : null;
 
-            Log.Information(
-                "[poToken] integrity token of {Length} characters, good for {Ttl} s, refresh at {Refresh} s, {Fallback} fallback",
-                token.GetString()!.Length,
-                root.TryGetProperty("estimatedTtlSecs", out var ttl) ? ttl.ToString() : "?",
-                root.TryGetProperty("mintRefreshThreshold", out var refresh) ? refresh.ToString() : "?",
-                hasFallback ? "with" : "no");
+            if (ttlSecs is { } secs)
+            {
+                var lifetime = TimeSpan.FromSeconds(secs);
+                Log.Information("[poToken] Minted integrity token, valid until {Expiry:HH:mm} ({Lifetime})",
+                    DateTime.Now + lifetime, FormatDuration(lifetime));
+            }
+            else
+            {
+                Log.Information("[poToken] Minted integrity token (no expiry reported)");
+            }
+
+            Log.Debug("[poToken] token length {Length}, refresh {Refresh}s before expiry, fallback token {Fallback}",
+                token.GetString()!.Length, refreshSecs?.ToString() ?? "?", hasFallback ? "issued" : "none");
             return true;
         }
         catch (JsonException)
@@ -395,6 +403,14 @@ internal static class BgUtilPotProvider
             return false;
         }
     }
+
+    private static string FormatDuration(TimeSpan span) => span switch
+    {
+        { TotalHours: >= 1, Minutes: 0 } => $"{(int)span.TotalHours}h",
+        { TotalHours: >= 1 } => $"{(int)span.TotalHours}h {span.Minutes}m",
+        { TotalMinutes: >= 1 } => $"{(int)span.TotalMinutes}m",
+        _ => $"{span.Seconds}s",
+    };
 
     private static void StopServer()
     {
