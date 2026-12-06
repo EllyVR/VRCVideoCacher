@@ -5,6 +5,7 @@
         xmlns:mi="using:Material.Icons.Avalonia"
         xmlns:l="using:Jeek.Avalonia.Localization"
         xmlns:viewModels="clr-namespace:VRCVideoCacher.ViewModels"
+        xmlns:conv="using:VRCVideoCacher.Converters"
         x:Class="VRCVideoCacher.Views.MainWindow"
         x:DataType="viewModels:MainWindowViewModel"
         Title="{Binding Title}"
@@ -26,7 +27,8 @@
                     <Button Command="{Binding NavigateToDashboardCommand}"
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Left"
-                            Classes="nav-button">
+                            Classes="nav-button"
+                            Classes.selected="{Binding CurrentView, Converter={x:Static conv:IsOfTypeConverter.Instance}, ConverterParameter={x:Type vm:DashboardViewModel}}">
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <mi:MaterialIcon Kind="ViewDashboard" Width="20" Height="20"/>
                             <TextBlock Text="{l:Localize Dashboard}" VerticalAlignment="Center"/>
@@ -36,7 +38,8 @@
                     <Button Command="{Binding NavigateToHistoryCommand}"
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Left"
-                            Classes="nav-button">
+                            Classes="nav-button"
+                            Classes.selected="{Binding CurrentView, Converter={x:Static conv:IsOfTypeConverter.Instance}, ConverterParameter={x:Type vm:HistoryViewModel}}">
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <mi:MaterialIcon Kind="History" Width="20" Height="20"/>
                             <TextBlock Text="{l:Localize History}" VerticalAlignment="Center"/>
@@ -46,7 +49,8 @@
                     <Button Command="{Binding NavigateToCacheBrowserCommand}"
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Left"
-                            Classes="nav-button">
+                            Classes="nav-button"
+                            Classes.selected="{Binding CurrentView, Converter={x:Static conv:IsOfTypeConverter.Instance}, ConverterParameter={x:Type vm:CacheBrowserViewModel}}">
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <mi:MaterialIcon Kind="FolderVideo" Width="20" Height="20"/>
                             <TextBlock Text="{l:Localize CacheBrowser}" VerticalAlignment="Center"/>
@@ -56,7 +60,8 @@
                     <Button Command="{Binding NavigateToDownloadQueueCommand}"
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Left"
-                            Classes="nav-button">
+                            Classes="nav-button"
+                            Classes.selected="{Binding CurrentView, Converter={x:Static conv:IsOfTypeConverter.Instance}, ConverterParameter={x:Type vm:DownloadQueueViewModel}}">
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <mi:MaterialIcon Kind="Download" Width="20" Height="20"/>
                             <TextBlock Text="{l:Localize Downloads}" VerticalAlignment="Center"/>
@@ -66,7 +71,8 @@
                     <Button Command="{Binding NavigateToSettingsCommand}"
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Left"
-                            Classes="nav-button">
+                            Classes="nav-button"
+                            Classes.selected="{Binding CurrentView, Converter={x:Static conv:IsOfTypeConverter.Instance}, ConverterParameter={x:Type vm:SettingsViewModel}}">
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <mi:MaterialIcon Kind="Cog" Width="20" Height="20"/>
                             <TextBlock Text="{l:Localize Settings}" VerticalAlignment="Center"/>
@@ -76,7 +82,8 @@
                     <Button Command="{Binding NavigateToLogViewerCommand}"
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Left"
-                            Classes="nav-button">
+                            Classes="nav-button"
+                            Classes.selected="{Binding CurrentView, Converter={x:Static conv:IsOfTypeConverter.Instance}, ConverterParameter={x:Type vm:LogViewerViewModel}}">
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <mi:MaterialIcon Kind="TextBox" Width="20" Height="20"/>
                             <TextBlock Text="{l:Localize Logs}" VerticalAlignment="Center"/>
@@ -86,7 +93,8 @@
                     <Button Command="{Binding NavigateToAboutCommand}"
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Left"
-                            Classes="nav-button">
+                            Classes="nav-button"
+                            Classes.selected="{Binding CurrentView, Converter={x:Static conv:IsOfTypeConverter.Instance}, ConverterParameter={x:Type vm:AboutViewModel}}">
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <mi:MaterialIcon Kind="Information" Width="20" Height="20"/>
                             <TextBlock Text="{l:Localize About}" VerticalAlignment="Center"/>
@@ -146,6 +154,9 @@
         </Style>
         <Style Selector="Button.nav-button:pointerover /template/ ContentPresenter">
             <Setter Property="Background" Value="#333333"/>
+        </Style>
+        <Style Selector="Button.nav-button.selected /template/ ContentPresenter">
+            <Setter Property="Background" Value="#3d3d3d"/>
         </Style>
     </Window.Styles>
 </Window>
