@@ -82,7 +82,7 @@ public class UiLogSink : ILogEventSink
                 var popup = new PopupWindow(message)
                 {
                     Title = $"Error from {source}",
-                    Topmost = true
+                    ShowActivated = false
                 };
                 _currentPopup = popup;
                 popup.Closed += (_, _) =>
@@ -91,6 +91,7 @@ public class UiLogSink : ILogEventSink
                         _currentPopup = null;
                 };
                 popup.Show();
+                popup.FlashTaskbar();
             });
         }
         LogService.EmitLogEntry(logEvent);
