@@ -3,6 +3,7 @@ using System.Formats.Tar;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using Jeek.Avalonia.Localization;
 using Serilog;
 using VRCVideoCacher.Models;
@@ -27,6 +28,7 @@ internal static class BgUtilPotProvider
     private static readonly string RootPath = Path.Join(Program.UtilsPath, "bgutil");
     private static readonly string ServerPath = Path.Join(RootPath, "server");
     private static readonly string MainJsPath = Path.Join(ServerPath, "build", "main.js");
+    private const string IntegrityTokenPrefix = "Generated IntegrityToken: ";
 
     /// <summary>
     /// yt-dlp searches each child of <c>--plugin-dirs</c> for a <c>yt_dlp_plugins</c> namespace.
@@ -344,8 +346,8 @@ internal static class BgUtilPotProvider
             },
             EnableRaisingEvents = true,
         };
-        process.OutputDataReceived += (_, e) => { if (e.Data is not null) Log.Debug("[bgutil] {Line}", e.Data); };
-        process.ErrorDataReceived += (_, e) => { if (e.Data is not null) Log.Debug("[bgutil] {Line}", e.Data); };
+        process.OutputDataReceived += (_, e) => OnServerOutput(e.Data);
+        process.ErrorDataReceived += (_, e) => OnServerOutput(e.Data);
 
         process.Start();
         process.BeginOutputReadLine();
@@ -353,6 +355,62 @@ internal static class BgUtilPotProvider
         _server = process;
         Log.Information("Started bgutil PO token server on port {Port} (pid {Pid})", Port, process.Id);
     }
+
+    private static void OnServerOutput(string? line)
+    {
+        if (line is null)
+            return;
+
+        if (line.StartsWith(IntegrityTokenPrefix, StringComparison.Ordinal) &&
+            TryLogIntegrityToken(line[IntegrityTokenPrefix.Length..]))
+            return;
+
+        Log.Debug("[bgutil] {Line}", line);
+    }
+
+    // Log a summary instead of the raw token.
+    private static bool TryLogIntegrityToken(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("integrityToken", out var token) || token.ValueKind != JsonValueKind.String)
+                return false;
+
+            var hasFallback = root.TryGetProperty("websafeFallbackToken", out var fallback) &&
+                              fallback.ValueKind == JsonValueKind.String;
+            int? ttlSecs = root.TryGetProperty("estimatedTtlSecs", out var ttl) && ttl.TryGetInt32(out var t) ? t : null;
+            int? refreshSecs = root.TryGetProperty("mintRefreshThreshold", out var refresh) && refresh.TryGetInt32(out var r) ? r : null;
+
+            if (ttlSecs is { } secs)
+            {
+                var lifetime = TimeSpan.FromSeconds(secs);
+                Log.Information("[poToken] Minted integrity token, valid until {Expiry:HH:mm} ({Lifetime})",
+                    DateTime.Now + lifetime, FormatDuration(lifetime));
+            }
+            else
+            {
+                Log.Information("[poToken] Minted integrity token (no expiry reported)");
+            }
+
+            Log.Debug("[poToken] token length {Length}, refresh {Refresh}s before expiry, fallback token {Fallback}",
+                token.GetString()!.Length, refreshSecs?.ToString() ?? "?", hasFallback ? "issued" : "none");
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static string FormatDuration(TimeSpan span) => span switch
+    {
+        { TotalHours: >= 1, Minutes: 0 } => $"{(int)span.TotalHours}h",
+        { TotalHours: >= 1 } => $"{(int)span.TotalHours}h {span.Minutes}m",
+        { TotalMinutes: >= 1 } => $"{(int)span.TotalMinutes}m",
+        _ => $"{span.Seconds}s",
+    };
 
     private static void StopServer()
     {
