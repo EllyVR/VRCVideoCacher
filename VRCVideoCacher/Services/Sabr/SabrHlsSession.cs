@@ -83,12 +83,40 @@ internal sealed class SabrHlsSession : ISabrSession
     private volatile bool _isFetching = true;
     private int _fillGeneration;
 
+    /// <summary>
+    /// Fills that failed in a row (a superseded fill doesn't count; a fill that completes resets it).
+    /// One failure may be a network blip, and the next seek retries; two in a row is not.
+    /// </summary>
+    private int _consecutiveFillFailures;
+    private const int MaxConsecutiveFillFailures = 2;
+
+    /// <summary>Why the session gave up, or null while it can still fetch. Terminal once set.</summary>
+    private volatile string? _failure;
+
+    // Where to re-extract from when SABR stops serving and we fall back to HTTPS byte ranges.
+    private readonly string _videoUrl;
+    private readonly string _ytdlpPath;
+    private readonly string? _cookiesPath;
+
+    /// <summary>Set once SABR has given up and the HTTPS fallback is ready; from then on media comes from it.</summary>
+    private volatile HttpsFragmentSource? _https;
+
+    /// <summary>The fallback being set up (single-flight), or null if SABR has not given up.</summary>
+    private volatile Task<HttpsFragmentSource?>? _httpsStart;
+    private readonly object _httpsLock = new();
+
+    /// <summary>One HTTPS fetch per fragment, shared by the background fill and on-demand requests.</summary>
+    private readonly ConcurrentDictionary<(bool IsVideo, int Index), Lazy<Task>> _httpsFetches = new();
+
     public string VideoId => _videoId;
     public TimeSpan IdleFor => DateTime.UtcNow - _lastAccess;
     public long DurationMs => _videoIndex.TotalDurationMs;
 
     /// <summary>Whether we are currently fetching this video over SABR (drives the "Streaming" status).</summary>
     public bool IsFetching => _isFetching;
+
+    /// <inheritdoc />
+    public bool Failed => _failure != null;
 
     /// <summary>
     /// Raised once the session holds every fragment of the video, so the fetched media can be turned into
@@ -100,8 +128,11 @@ internal sealed class SabrHlsSession : ISabrSession
 
     private SabrHlsSession(string videoId, string dir, SegmentIndex videoIndex,
         SegmentIndex audioIndex, SabrSource source, Func<CancellationToken, Task<SabrSource>> reload,
-        SabrSegmentMuxer muxer, ILogger log)
+        SabrSegmentMuxer muxer, ILogger log, string videoUrl, string ytdlpPath, string? cookiesPath)
     {
+        _videoUrl = videoUrl;
+        _ytdlpPath = ytdlpPath;
+        _cookiesPath = cookiesPath;
         _videoId = videoId;
         _dir = dir;
         _videoIndex = videoIndex;
@@ -136,7 +167,7 @@ internal sealed class SabrHlsSession : ISabrSession
         var (videoIndex, audioIndex) = await ProbeIndexesAsync(source, Extract, log);
 
         var session = new SabrHlsSession(videoId, dir, videoIndex, audioIndex, source, Extract,
-            new SabrSegmentMuxer(ffmpegPath, log), log);
+            new SabrSegmentMuxer(ffmpegPath, log), log, videoUrl, ytdlpPath, cookiesPath);
 
         await File.WriteAllTextAsync(Path.Combine(dir, HlsPlaylist.PlaylistName), HlsPlaylist.Build(videoIndex));
         log.Information("SABR HLS ready for {VideoId} in {Elapsed:0.0}s: {Count} segments, {Duration:0.0}s",
@@ -196,7 +227,13 @@ internal sealed class SabrHlsSession : ISabrSession
                 _videoId, fromMs / 1000.0, _videoFillStart);
 
             var http = new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
-            var client = new SabrClient(http, _source, _log, _reload) { OnFragment = WriteFragmentAsync };
+            // One reload on a PO-token rejection, then hand over to the HTTPS fallback: reloads rarely help
+            // once YouTube starts refusing tokens, and each costs the player seconds of stall.
+            var client = new SabrClient(http, _source, _log, _reload)
+            {
+                OnFragment = WriteFragmentAsync,
+                MaxAttestationReloads = 1,
+            };
 
             _ = Task.Run(async () =>
             {
@@ -204,6 +241,7 @@ internal sealed class SabrHlsSession : ISabrSession
                 {
                     await client.DownloadAsync(Stream.Null, Stream.Null, fromMs, ct: ct);
                     _log.Debug("SABR {VideoId}: fill complete", _videoId);
+                    Interlocked.Exchange(ref _consecutiveFillFailures, 0);
 
                     // A fill that ran to the end may have completed the set — but only if it started at
                     // the beginning, or an earlier fill already covered the gap. HasAllFragments checks.
@@ -222,6 +260,8 @@ internal sealed class SabrHlsSession : ISabrSession
                 catch (Exception ex)
                 {
                     _log.Error(ex, "SABR {VideoId}: fill from {Start:0.0}s failed", _videoId, fromMs / 1000.0);
+                    if (fillGeneration == _fillGeneration)
+                        OnFillFailed(client.AttestationRejected, ex.Message);
                 }
                 finally
                 {
@@ -238,24 +278,177 @@ internal sealed class SabrHlsSession : ISabrSession
         }
     }
 
+    /// <summary>
+    /// Decides whether a failed fill ends SABR for this session. A PO-token rejection does at once: YouTube
+    /// tends to refuse every freshly minted token for a while (seen as fetches stopping at exactly 60s), so
+    /// a seek would only restart the same failure. Any other failure gets one retry via the next seek.
+    /// Either way the media then comes from the HTTPS fallback.
+    /// </summary>
+    private void OnFillFailed(bool attestationRejected, string message)
+    {
+        var failures = Interlocked.Increment(ref _consecutiveFillFailures);
+        if (!attestationRejected && failures < MaxConsecutiveFillFailures)
+            return;
+
+        var reason = attestationRejected ? $"YouTube rejected the PO token ({message})" : message;
+        _log.Warning("SABR {VideoId}: giving up on SABR, switching to HTTPS: {Reason}", _videoId, reason);
+        StartHttpsFallback(reason);
+    }
+
+    /// <summary>
+    /// Sets up the HTTPS fallback once, then fills every missing fragment from it in the background —
+    /// from where the fill stopped to the end, then any gaps before it, so the video still completes (and
+    /// can still become the cached copy). If no fallback can be had, the session fails for good.
+    /// </summary>
+    private Task<HttpsFragmentSource?> StartHttpsFallback(string reason)
+    {
+        lock (_httpsLock)
+        {
+            if (_httpsStart is { } existing)
+                return existing;
+
+            var resumeAt = Math.Max(_fillHead + 1, _videoFillStart);
+            var start = Task.Run(async () =>
+            {
+                HttpsFragmentSource? https = null;
+                try
+                {
+                    https = await HttpsFragmentSource.CreateAsync(_videoUrl, _source, _videoIndex, _audioIndex,
+                        _ytdlpPath, _cookiesPath, _log, _disposeCts.Token);
+                    if (https != null && !InitMatches(https))
+                    {
+                        https.Dispose();
+                        https = null;
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _log.Warning(ex, "SABR {VideoId}: could not set up the HTTPS fallback", _videoId);
+                }
+
+                if (https == null)
+                {
+                    _isFetching = false;
+                    _failure = reason;
+                    _log.Warning("SABR {VideoId}: no HTTPS fallback; giving up on this video: {Reason}", _videoId, reason);
+                    return null;
+                }
+
+                _https = https;
+                _log.Information("SABR {VideoId}: continuing over HTTPS from segment {Segment}", _videoId, resumeAt);
+                _ = Task.Run(() => RunHttpsFillAsync(https, resumeAt));
+                return https;
+            });
+            _httpsStart = start;
+            return start;
+        }
+    }
+
+    /// <summary>
+    /// The offsets only hold if the init segment SABR gave us ends exactly where the HTTPS file's first
+    /// fragment begins — i.e. it really is the same file. Anything else would splice mismatched bytes.
+    /// </summary>
+    private bool InitMatches(HttpsFragmentSource https)
+    {
+        foreach (var isVideo in new[] { true, false })
+        {
+            var init = new FileInfo(RawPath(isVideo, -1));
+            if (init.Exists && init.Length != https.InitLength(isVideo))
+            {
+                _log.Warning("SABR {VideoId}: {Track} init is {Have} bytes but the HTTPS file's first fragment " +
+                             "starts at {Want}; not the same file, no HTTPS fallback",
+                    _videoId, isVideo ? "video" : "audio", init.Length, https.InitLength(isVideo));
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private async Task RunHttpsFillAsync(HttpsFragmentSource https, int resumeAt)
+    {
+        var ct = _disposeCts.Token;
+        _isFetching = true; // the failed SABR fill cleared it on its way out
+        try
+        {
+            var audioResume = _audioIndex.IndexAt(_videoIndex.StartMsOf(resumeAt));
+            await Task.WhenAll(FetchViaHttpsAsync(https, true, -1), FetchViaHttpsAsync(https, false, -1));
+            await Task.WhenAll(
+                FillTrackAsync(true, _videoIndex.Count, resumeAt),
+                FillTrackAsync(false, _audioIndex.Count, audioResume));
+
+            _log.Information("SABR {VideoId}: HTTPS fill complete", _videoId);
+            if (HasAllFragments())
+            {
+                if (OnFullyFetched is { } onFullyFetched)
+                    await onFullyFetched(this);
+                StartFullSweep();
+            }
+        }
+        catch (OperationCanceledException) { /* session torn down */ }
+        catch (Exception ex)
+        {
+            _log.Error(ex, "SABR {VideoId}: HTTPS fill failed", _videoId);
+            _failure = $"HTTPS fallback failed: {ex.Message}";
+        }
+        finally
+        {
+            _isFetching = false;
+        }
+
+        async Task FillTrackAsync(bool isVideo, int count, int from)
+        {
+            // From the resume point to the end first (that is where the player is heading), then the gaps.
+            for (var n = 0; n < count; n++)
+            {
+                ct.ThrowIfCancellationRequested();
+                await FetchViaHttpsAsync(https, isVideo, (from + n) % count);
+            }
+        }
+    }
+
+    /// <summary>Fetches one fragment (-1 = init) over HTTPS unless it is already on disk. Single-flight per fragment.</summary>
+    private async Task FetchViaHttpsAsync(HttpsFragmentSource https, bool isVideo, int index)
+    {
+        if (File.Exists(RawPath(isVideo, index)))
+            return;
+
+        var fetch = _httpsFetches.GetOrAdd((isVideo, index), key => new Lazy<Task>(async () =>
+        {
+            var data = await https.FetchAsync(key.IsVideo, key.Index, _disposeCts.Token);
+            await WriteRawAsync(RawPath(key.IsVideo, key.Index), data);
+        }, LazyThreadSafetyMode.ExecutionAndPublication));
+
+        try
+        {
+            await fetch.Value;
+        }
+        catch
+        {
+            _httpsFetches.TryRemove((isVideo, index), out _); // let a later request retry it
+            throw;
+        }
+    }
+
     /// <summary>Caches a fragment exactly as YouTube sent it. SABR sequence numbers are 1-based.</summary>
     private async Task WriteFragmentAsync(SabrSegment segment, byte[] data)
     {
         var index = segment.IsInit ? -1 : (int)segment.SequenceNumber - 1;
-        var path = RawPath(segment.IsVideo, index);
-
-        if (!File.Exists(path))
-        {
-            var temp = path + ".part";
-            await File.WriteAllBytesAsync(temp, data);
-            try { File.Move(temp, path, overwrite: true); }
-            catch (IOException) { try { File.Delete(temp); } catch { /* raced */ } }
-        }
+        await WriteRawAsync(RawPath(segment.IsVideo, index), data);
 
         // Track the running fill's real progress. SABR delivers forward-contiguously from the seek point,
         // so this is monotonic within a fill, and it is reset when a seek starts a new one.
         if (segment.IsVideo && index > _fillHead)
             _fillHead = index;
+    }
+
+    private static async Task WriteRawAsync(string path, byte[] data)
+    {
+        if (File.Exists(path))
+            return;
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".part";
+        await File.WriteAllBytesAsync(temp, data);
+        try { File.Move(temp, path, overwrite: false); }
+        catch (IOException) { try { File.Delete(temp); } catch { /* raced */ } }
     }
 
     private string RawPath(bool isVideo, int fragment) =>
@@ -430,6 +623,17 @@ internal sealed class SabrHlsSession : ISabrSession
         if (!allowSeek)
             return false;
 
+        // Nothing will ever arrive: fail now rather than hold the request for the full wait.
+        if (_failure is { } failure)
+            throw new SabrException($"SABR session for {_videoId} has failed: {failure}");
+
+        // SABR has given up: take exactly what this segment needs over HTTPS, right now.
+        if (await HttpsFallbackAsync() is { } https)
+        {
+            await FetchSegmentViaHttpsAsync(https, segment, firstAudio, lastAudio);
+            return true;
+        }
+
         // Behind the current fill, or too far ahead of it to arrive soon: that is a seek, so move the
         // fetch rather than making the player wait for the sequential fill to reach it.
         if (segment < _videoFillStart || segment > _fillHead + SeekThresholdSegments)
@@ -444,10 +648,43 @@ internal sealed class SabrHlsSession : ISabrSession
         {
             if (Have())
                 return true;
+            if (_failure is { } failed)
+                throw new SabrException($"SABR session for {_videoId} has failed: {failed}");
+            // The fill gave up while we waited: switch to HTTPS instead of sitting out the timeout.
+            if (_httpsStart != null && await HttpsFallbackAsync() is { } late)
+            {
+                await FetchSegmentViaHttpsAsync(late, segment, firstAudio, lastAudio);
+                return true;
+            }
             await Task.Delay(100);
         }
 
         throw new SabrException($"Timed out fetching the fragments for segment {segment}");
+    }
+
+    /// <summary>The HTTPS fallback if SABR has given up (waiting for it to be set up), else null.</summary>
+    private async Task<HttpsFragmentSource?> HttpsFallbackAsync()
+    {
+        if (_https is { } ready)
+            return ready;
+        if (_httpsStart is not { } starting)
+            return null;
+        var https = await starting.WaitAsync(StartTimeout);
+        return https ?? throw new SabrException($"SABR session for {_videoId} has failed: {_failure}");
+    }
+
+    private Task FetchSegmentViaHttpsAsync(HttpsFragmentSource https, int segment, int firstAudio, int lastAudio)
+    {
+        var fetches = new List<Task>
+        {
+            // SABR normally delivered the inits already; not if it was refused before its first media.
+            FetchViaHttpsAsync(https, true, -1),
+            FetchViaHttpsAsync(https, false, -1),
+            FetchViaHttpsAsync(https, true, segment),
+        };
+        for (var i = firstAudio; i <= lastAudio; i++)
+            fetches.Add(FetchViaHttpsAsync(https, false, i));
+        return Task.WhenAll(fetches);
     }
 
     /// <summary>True once every fragment of both tracks is on disk. Seeks leave gaps, so this is not implied
@@ -512,6 +749,7 @@ internal sealed class SabrHlsSession : ISabrSession
     {
         try { _disposeCts.Cancel(); } catch { /* already gone */ }
         try { _fillCts.Cancel(); } catch { /* already gone */ }
+        _https?.Dispose();
         TryDelete(_dir);
     }
 

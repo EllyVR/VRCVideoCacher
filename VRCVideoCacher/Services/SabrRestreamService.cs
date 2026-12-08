@@ -51,6 +51,14 @@ public static class SabrRestreamService
     private static readonly ConcurrentDictionary<string, ISabrSession> Sessions = new();
 
     /// <summary>
+    /// Videos whose SABR session failed for good, and when. Asking again within
+    /// <see cref="FailedRetryAfter"/> skips SABR so getvideo goes straight to the legacy path, instead of
+    /// starting another session that YouTube will cut off at the same point.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, DateTime> FailedVideos = new();
+    private static readonly TimeSpan FailedRetryAfter = TimeSpan.FromMinutes(30);
+
+    /// <summary>
     /// What each live session was started for, so a session that ends WITHOUT having produced the cache
     /// file can fall back to a normal download. See <see cref="EnsureCachedAsync"/>.
     /// </summary>
@@ -125,8 +133,23 @@ public static class SabrRestreamService
 
         var videoId = videoInfo.VideoId;
 
+        if (FailedVideos.TryGetValue(videoId, out var failedAt))
+        {
+            if (DateTime.UtcNow - failedAt < FailedRetryAfter)
+            {
+                Log.Information("SABR failed for {VideoId} recently; not restreaming it", videoId);
+                return null;
+            }
+            FailedVideos.TryRemove(videoId, out _);
+        }
+
         if (Sessions.TryGetValue(videoId, out var existing))
         {
+            if (existing.Failed)
+            {
+                TearDown(videoId, existing, "failed");
+                return null;
+            }
             existing.Touch();
             return PlaybackUrlFor(videoId);
         }
@@ -283,6 +306,11 @@ public static class SabrRestreamService
         {
             Log.Warning(ex, "SABR HLS request failed: {Path}", requestedPath);
         }
+
+        // A dead session must not linger: the player keeps requesting segments, which keeps it from ever
+        // going idle, so without this it would answer every request with a slow 404 indefinitely.
+        if (session.Failed)
+            TearDown(parts[0], session, "failed");
     }
 
     /// <summary>
@@ -354,8 +382,9 @@ public static class SabrRestreamService
                 // timeout — but give it a grace period so the player can drain what it already has.
                 var ended = session is SabrLiveSession { Ended: true } &&
                             session.IdleFor > TimeSpan.FromSeconds(10);
+                var failed = session.Failed;
 
-                if (!ended && session.IdleFor <= (isLive ? LiveIdleTimeout : IdleTimeout))
+                if (!ended && !failed && session.IdleFor <= (isLive ? LiveIdleTimeout : IdleTimeout))
                 {
                     // The session is kept alive (for seeks / cache convergence) for the full idle window, but
                     // the "Streaming" indicator should only show while we're actually pulling fragments over
@@ -366,22 +395,33 @@ public static class SabrRestreamService
                     continue;
                 }
 
-                Log.Information("Tearing down SABR session for {VideoId} ({Reason}, idle {Idle:g})",
-                    id, ended ? "broadcast ended" : "idle", session.IdleFor);
-                Sessions.TryRemove(id, out _);
-                if (StreamActivities.TryRemove(id, out var activity))
-                    activity.Dispose();
-
-                // Do this BEFORE Dispose: it deletes the session directory, and with it any chance of
-                // telling whether we actually got the video cached.
-                // A live broadcast is never cached and has no "complete copy" to fall back to — queueing
-                // a download for one would hand the single serial download worker a job that never ends.
-                if (SessionVideos.TryRemove(id, out var videoInfo) && session is not SabrLiveSession)
-                    EnsureCached(videoInfo);
-
-                session.Dispose();
+                TearDown(id, session, failed ? "failed" : ended ? "broadcast ended" : "idle");
             }
         }
+    }
+
+    /// <summary>Removes and disposes a session, once — the reaper and a request may race to do it.</summary>
+    private static void TearDown(string id, ISabrSession session, string reason)
+    {
+        if (!Sessions.TryRemove(new KeyValuePair<string, ISabrSession>(id, session)))
+            return;
+
+        Log.Information("Tearing down SABR session for {VideoId} ({Reason}, idle {Idle:g})",
+            id, reason, session.IdleFor);
+        if (session.Failed)
+            FailedVideos[id] = DateTime.UtcNow;
+        if (StreamActivities.TryRemove(id, out var activity))
+            activity.Dispose();
+
+        // Do this BEFORE Dispose: it deletes the session directory, and with it any chance of
+        // telling whether we actually got the video cached. For a failed session this is what still
+        // gets the video cached — the normal download does not go through SABR.
+        // A live broadcast is never cached and has no "complete copy" to fall back to — queueing
+        // a download for one would hand the single serial download worker a job that never ends.
+        if (SessionVideos.TryRemove(id, out var videoInfo) && session is not SabrLiveSession)
+            EnsureCached(videoInfo);
+
+        session.Dispose();
     }
 
     /// <summary>

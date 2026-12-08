@@ -140,6 +140,21 @@ internal sealed class SabrClient(HttpClient http, SabrSource source, ILogger log
     /// <summary>Raised when the broadcast ends: the fetch went quiet while sitting at the head.</summary>
     public bool BroadcastEnded { get; private set; }
 
+    /// <summary>
+    /// Whether YouTube rejected our PO token (ATTESTATION_REQUIRED) at any point of this fetch. Some videos
+    /// (auto-generated "- Topic" music tracks, seen 2026-12) serve the first minute and then refuse every
+    /// freshly minted token, so a fetch that died after this is not worth retrying over SABR.
+    /// </summary>
+    public bool AttestationRejected { get; private set; }
+
+    /// <summary>
+    /// How many PO-token rejections to answer with a reload before giving up. A caller with somewhere else
+    /// to get the media (the HLS session's HTTPS fallback) sets this low: a reload rarely helps once
+    /// YouTube starts refusing tokens, and each one costs the player several seconds of stall.
+    /// </summary>
+    public int MaxAttestationReloads { get; init; } = MaxReloads;
+    private int _attestationReloads;
+
     private readonly TaskCompletionSource<SegmentIndex> _segmentIndex =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<SegmentIndex> _audioIndex =
@@ -482,6 +497,14 @@ internal sealed class SabrClient(HttpClient http, SabrSource source, ILogger log
     /// </param>
     private async Task ReloadAsync(bool attestationRequired, CancellationToken ct)
     {
+        if (attestationRequired)
+        {
+            AttestationRejected = true;
+            if (++_attestationReloads > MaxAttestationReloads)
+                throw new SabrException(
+                    $"YouTube rejected our PO token (attestation required) at {_playerTimeMs}ms; giving up on SABR");
+        }
+
         var reason = attestationRequired
             ? "YouTube rejected our PO token (attestation required)"
             : "Server demanded a player-response reload";

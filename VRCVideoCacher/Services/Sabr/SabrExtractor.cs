@@ -378,13 +378,61 @@ internal static class SabrExtractor
         };
     }
 
+    /// <summary>
+    /// Plain HTTPS URLs for exactly the given SABR formats — same itag AND same <c>lmt</c>, which makes it
+    /// the same file byte for byte — from yt-dlp's default clients (the web client only offers SABR).
+    /// Null if no client offers both. Used when SABR refuses to continue; see <see cref="HttpsFragmentSource"/>.
+    /// </summary>
+    public static async Task<(string VideoUrl, string AudioUrl, IReadOnlyList<(string Name, string Value)> Headers,
+            DateTimeOffset? AvailableAt)?>
+        ExtractHttpsUrlsAsync(string videoUrl, FormatId video, FormatId audio, string ytdlpPath,
+            string? cookiesPath, ILogger log, CancellationToken ct = default)
+    {
+        // No player_client pin and no PO token provider: the default clients' HTTPS formats need neither.
+        var json = await RunYtdlpAsync(videoUrl, ytdlpPath, cookiesPath, log, ct, usePotProvider: false,
+            youtubeArgs: null);
+
+        JToken? Find(FormatId wanted) => (json["formats"] as JArray ?? [])
+            .Where(f => f["protocol"]?.Value<string>() == "https")
+            .FirstOrDefault(f =>
+            {
+                var url = f["url"]?.Value<string>();
+                if (url is null || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
+                    return false;
+                var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+                return query["itag"] == wanted.Itag.ToString()
+                       && (wanted.Lmt is null || query["lmt"] == wanted.Lmt.ToString());
+            });
+
+        var v = Find(video);
+        var a = Find(audio);
+        if (v is null || a is null)
+        {
+            log.Warning("No HTTPS format matches the SABR {Missing} format (itag {Itag}); no HTTPS fallback",
+                v is null ? "video" : "audio", v is null ? video.Itag : audio.Itag);
+            return null;
+        }
+
+        var headers = (v["http_headers"] as JObject)?.Properties()
+            .Select(p => (p.Name, p.Value.Value<string>() ?? string.Empty))
+            .ToList() ?? [];
+        // YouTube now issues media URLs that only start working a few seconds after the player response
+        // (yt-dlp's available_at; it sleeps until then). Fetching earlier gets a flat 403.
+        var availableAt = new[] { v, a }.Select(f => f["available_at"]?.Value<long?>()).Max();
+        return (v["url"]!.Value<string>()!, a["url"]!.Value<string>()!, headers,
+            availableAt is { } at ? DateTimeOffset.FromUnixTimeSeconds(at) : null);
+    }
+
     private static async Task<JObject> RunYtdlpAsync(string videoUrl, string ytdlpPath, string? cookiesPath,
-        ILogger log, CancellationToken ct, bool usePotProvider)
+        ILogger log, CancellationToken ct, bool usePotProvider,
+        string? youtubeArgs = "formats=duplicate;player_client=web")
     {
         var args = new StringBuilder();
         // formats=duplicate exposes the SABR variants alongside the normal ones. player_client=web pins us
         // to the web client, whose SABR formats require a GVS PO token (non-Premium) that bgutil supplies.
-        args.Append("-J --no-playlist --no-warnings --extractor-args \"youtube:formats=duplicate;player_client=web\" ");
+        args.Append("-J --no-playlist --no-warnings ");
+        if (youtubeArgs is not null)
+            args.Append($"--extractor-args \"youtube:{youtubeArgs}\" ");
         // The web client's streaming URL carries an 'n' challenge yt-dlp must descramble during extraction,
         // which needs a JS runtime. (android_vr didn't — REQUIRE_JS_PLAYER was false there.)
         if (File.Exists(YtdlManager.DenoPath))

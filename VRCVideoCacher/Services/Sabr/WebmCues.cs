@@ -18,12 +18,14 @@ internal static class WebmCues
     private const uint TimestampScale = 0x2AD7B1;
     private const uint CuePoint = 0xBB;
     private const uint CueTime = 0xB3;
+    private const uint CueTrackPositions = 0xB7;
+    private const uint CueClusterPosition = 0xF1;
 
     public static SegmentIndex? TryParse(ReadOnlySpan<byte> data, long totalDurationMs)
     {
         try
         {
-            if (!TryFindChild(data, Segment, out var segment))
+            if (!TryFindChild(data, Segment, out var segment, out var segmentStart))
                 return null;
 
             // Cluster timestamps are in units of TimestampScale nanoseconds (default 1ms).
@@ -35,6 +37,9 @@ internal static class WebmCues
                 return null;
 
             var startsMs = new List<long>();
+            // CueClusterPosition counts from the start of the Segment's data, which (data starting at
+            // file byte 0) makes segmentStart + position the cluster's absolute file offset.
+            var offsets = new List<long>();
             var pos = 0;
             while (TryReadElement(cues, ref pos, out var id, out var body))
             {
@@ -42,6 +47,9 @@ internal static class WebmCues
                     continue;
                 if (TryFindChild(body, CueTime, out var time))
                     startsMs.Add((long)ReadUInt(time) * scaleNs / 1_000_000L);
+                if (TryFindChild(body, CueTrackPositions, out var positions)
+                    && TryFindChild(positions, CueClusterPosition, out var cluster))
+                    offsets.Add(segmentStart + (long)ReadUInt(cluster));
             }
 
             if (startsMs.Count == 0)
@@ -58,7 +66,12 @@ internal static class WebmCues
                 return null; // can't size the final cluster; a wrong playlist is worse than none
             durations[^1] = totalDurationMs - lastStart;
 
-            return new SegmentIndex { DurationsMs = durations };
+            return new SegmentIndex
+            {
+                DurationsMs = durations,
+                // Only trust the positions if every cue had one; a partial list would misalign them.
+                ByteOffsets = offsets.Count == startsMs.Count ? offsets : null,
+            };
         }
         catch (ArgumentOutOfRangeException)
         {
@@ -67,7 +80,12 @@ internal static class WebmCues
     }
 
     /// <summary>Scans one level for a child element, returning its body.</summary>
-    private static bool TryFindChild(ReadOnlySpan<byte> parent, uint wanted, out ReadOnlySpan<byte> body)
+    private static bool TryFindChild(ReadOnlySpan<byte> parent, uint wanted, out ReadOnlySpan<byte> body) =>
+        TryFindChild(parent, wanted, out body, out _);
+
+    /// <param name="bodyStart">Where the body starts, relative to <paramref name="parent"/>.</param>
+    private static bool TryFindChild(ReadOnlySpan<byte> parent, uint wanted, out ReadOnlySpan<byte> body,
+        out int bodyStart)
     {
         var pos = 0;
         while (TryReadElement(parent, ref pos, out var id, out var candidate))
@@ -75,10 +93,12 @@ internal static class WebmCues
             if (id == wanted)
             {
                 body = candidate;
+                bodyStart = pos - candidate.Length;
                 return true;
             }
         }
         body = default;
+        bodyStart = 0;
         return false;
     }
 
