@@ -58,12 +58,12 @@ public class YouTubeHandler : ISiteHandler
             // args.Add("--impersonate=\"safari\"");
             // args.Add("--extractor-args=\"youtube:player_client=web\"");
 
-            // Using the web_embedded client gets us the muxed m3u8's that aren't normally available otherwise.
+            // Using the web_embedded client currently always gets us the muxed m3u8's that aren't normally available otherwise.
             // These are the only streams that are compatible with AVPro currently due to WMF being unmaintained garbage.
             //
-            // We leave the default yt-dlp clients in place for videos that aren't embeddable to at least get the 360p legacy format 18
-            // "default" unfortunately cannot be replaced with the web client otherwise this will always fail if the video isn't embeddable.
-            args.Add("--extractor-args=\"youtube:player_client=default,web_embedded\"");
+            // We use web_safari as a fallback to at least get the 360p legacy format 18 when the video isn't embeddable.
+            // web_safari is used over web as some accounts/IPs still get the m3u8 streams depending on YouTube A/B testing.
+            args.Add("--extractor-args=\"youtube:player_client=web_embedded,web_safari\"");
 
             // Unsure as to whether YouTube has or will ever offer merged formats with anything other than H.264
             // but we should respect these options anyways.
