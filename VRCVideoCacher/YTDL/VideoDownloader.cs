@@ -136,7 +136,8 @@ public class VideoDownloader
         try
         {
             videoId = await VideoId.TryGetYouTubeVideoId(url);
-            if (string.IsNullOrEmpty(videoId))
+            // The id comes from yt-dlp's JSON output and goes onto a command line below — only accept a plain id.
+            if (!ProcessArgs.IsSafeId(videoId))
             {
                 Log.Warning("Invalid YouTube URL: {URL}", url);
                 return false;
@@ -290,7 +291,13 @@ public class VideoDownloader
                 StandardErrorEncoding = Encoding.UTF8,
             }
         };
-        process.StartInfo.Arguments = $"-q -o \"{tempDownloadMp4Path}\" --remux-video mp4 \"{url}\"";
+        // SECURITY: never interpolate the URL raw — see ProcessArgs. (This line was the reported RCE.)
+        if (!ProcessArgs.TryUrlArg(url, out var urlArg))
+        {
+            Log.Error("Refusing to download VRDancing video with unsafe URL: {URL}", url);
+            return false;
+        }
+        process.StartInfo.Arguments = $"-q --ignore-config -o \"{tempDownloadMp4Path}\" --remux-video mp4 {urlArg}";
         Log.Information("Downloading VRDancing Video: {Args}", process.StartInfo.Arguments);
         process.Start();
         await process.WaitForExitAsync();

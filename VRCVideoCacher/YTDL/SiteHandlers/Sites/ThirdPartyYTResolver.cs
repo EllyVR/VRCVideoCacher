@@ -1,5 +1,6 @@
 using Serilog;
 using VRCVideoCacher.Models;
+using VRCVideoCacher.Utils;
 
 namespace VRCVideoCacher.YTDL.SiteHandlers.Sites;
 
@@ -42,11 +43,27 @@ public class ThirdPartyYTResolver : ISiteHandler
             if (location == null)
                 break;
 
-            // Resolve relative redirects against the current URL
-            var next = location.IsAbsoluteUri ? location.ToString() : new Uri(new Uri(current), location).ToString();
-
-            if (!Uri.TryCreate(next, UriKind.Absolute, out var nextUri))
+            // Resolve relative redirects against the current URL.
+            // SECURITY: the Location header is attacker-controlled. Use AbsoluteUri (the escaped form),
+            // never ToString(), which hands back literal quotes/spaces that can break out of the yt-dlp
+            // command line (reported RCE: Location: https://x@evil/v.mp4" --exec "cmd /c ...).
+            Uri resolved;
+            try
+            {
+                resolved = location.IsAbsoluteUri ? location : new Uri(new Uri(current), location);
+            }
+            catch (UriFormatException)
+            {
                 break;
+            }
+
+            if (!ProcessArgs.TryCanonicalizeUrl(resolved.OriginalString, out var next)
+                || !Uri.TryCreate(next, UriKind.Absolute, out var nextUri)
+                || (nextUri.Scheme != Uri.UriSchemeHttp && nextUri.Scheme != Uri.UriSchemeHttps))
+            {
+                Log.Warning("Ignoring unsafe redirect target from {URL}", current);
+                break;
+            }
 
             // Stop as soon as the redirect target has a specific handler
             if (SiteHandlerRegistry.HasSpecificHandler(nextUri))

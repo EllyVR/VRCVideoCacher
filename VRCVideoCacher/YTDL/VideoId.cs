@@ -6,6 +6,7 @@ using VRCVideoCacher.Database;
 using VRCVideoCacher.Database.Models;
 using VRCVideoCacher.Models;
 using VRCVideoCacher.Services;
+using VRCVideoCacher.Utils;
 using VRCVideoCacher.YTDL.SiteHandlers;
 using JsonSerializer = System.Text.Json.JsonSerializer;
 
@@ -48,8 +49,16 @@ public class VideoId
 
     private static async Task<(string Output, string Error, int ExitCode)> RunYtdlpAsync(List<string> args, string url)
     {
+        // SECURITY: the URL may come from a remote redirect. Never interpolate it raw — a '"' in it would
+        // close the quoting and let it append its own options (e.g. --exec, i.e. code execution).
+        if (!ProcessArgs.TryUrlArg(url, out var urlArg))
+        {
+            Log.Warning("Refusing to pass unsafe URL to yt-dlp: {URL}", url);
+            return (string.Empty, "Refused unsafe URL.", -1);
+        }
+
         var ytdlpProcess = GetYtdlpProcess();
-        ytdlpProcess.StartInfo.Arguments = YtdlManager.GenerateYtdlArgs(args, $"\"{url}\"");
+        ytdlpProcess.StartInfo.Arguments = YtdlManager.GenerateYtdlArgs(args, urlArg);
 
         // yt-dlp rewrites the cookie jar on exit; overlapping it with the download queue corrupts the
         // session and gets us bot-checked. See YtdlCookieJar.
