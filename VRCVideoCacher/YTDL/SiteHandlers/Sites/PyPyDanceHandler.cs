@@ -9,9 +9,12 @@ namespace VRCVideoCacher.YTDL.SiteHandlers.Sites;
 public class PyPyDanceHandler : ISiteHandler
 {
     private static readonly ILogger Log = Program.Logger.ForContext<PyPyDanceHandler>();
-    private static readonly string[] Prefixes = ["http://api.pypy.dance/video", "https://api.pypy.dance/video"];
-
-    public bool CanHandle(Uri uri) => Prefixes.Any(p => uri.ToString().StartsWith(p));
+    // Match on the parsed host + path, never a string prefix (a userinfo "api.pypy.dance@evil.example" would pass).
+    public bool CanHandle(Uri uri) =>
+        (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
+        && string.IsNullOrEmpty(uri.UserInfo)
+        && uri.Host.Equals("api.pypy.dance", StringComparison.OrdinalIgnoreCase)
+        && uri.AbsolutePath.StartsWith("/video", StringComparison.Ordinal);
 
     public async Task<VideoInfo?> GetVideoInfo(string url, Uri uri, bool avPro)
     {

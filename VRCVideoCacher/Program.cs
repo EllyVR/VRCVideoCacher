@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using Avalonia;
 using Serilog;
+using SharpCompress.Common;
 using VRCVideoCacher.API;
 using VRCVideoCacher.Services;
 using VRCVideoCacher.Services.Sabr;
@@ -38,6 +39,7 @@ internal sealed class Program
     public static void Main(string[] args)
     {
         LaunchArgs.SetupArguments(args);
+        DictionarySizeLimits.Lzma2 = 1024L * 1024 * 1024;
         // Must run before Steam API init — this process may be a privileged subprocess invoked by ElevatorManager
         HostsManager.TryRun();
 

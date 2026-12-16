@@ -452,7 +452,8 @@ internal static class SabrExtractor
         // which is for the non-SABR path). Appended last so they can override the defaults above.
         if (!string.IsNullOrWhiteSpace(ConfigManager.Config.SabrAdditionalArgs))
             args.Append($"{ConfigManager.Config.SabrAdditionalArgs.Trim()} ");
-        args.Append($"\"{videoUrl}\"");
+        // SECURITY: never interpolate the URL raw — a '"' in it could append yt-dlp options (--exec = RCE).
+        args.Append(ProcessArgs.UrlArg(videoUrl));
 
         using var process = new Process
         {

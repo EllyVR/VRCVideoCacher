@@ -8,9 +8,14 @@ public class VRDancingHandler : ISiteHandler
 {
     private static readonly ILogger Log = Program.Logger.ForContext<VRDancingHandler>();
 
-    private static readonly string[] Prefixes = ["https://na2.vrdancing.club", "https://eu2.vrdancing.club", "https://mpegts-beta.vrdancing.club"];
+    private static readonly string[] Hosts = ["na2.vrdancing.club", "eu2.vrdancing.club", "mpegts-beta.vrdancing.club"];
 
-    public bool CanHandle(Uri uri) => Prefixes.Any(p => uri.ToString().StartsWith(p));
+    // Match on the parsed host, never a string prefix: "https://eu2.vrdancing.club@evil.example/..." starts
+    // with our prefix but its host is evil.example (the part before '@' is userinfo). Reject userinfo outright.
+    public bool CanHandle(Uri uri) =>
+        uri.Scheme == Uri.UriSchemeHttps
+        && string.IsNullOrEmpty(uri.UserInfo)
+        && Hosts.Contains(uri.Host, StringComparer.OrdinalIgnoreCase);
 
     public Task<VideoInfo?> GetVideoInfo(string url, Uri uri, bool avPro)
     {
