@@ -19,6 +19,8 @@ public class ApiController : WebApiController
         DefaultRequestHeaders = { { "User-Agent", "VRCVideoCacher" } }
     };
 
+    public static bool Enabled = true;
+
     [Route(HttpVerbs.Post, "/youtube-cookies")]
     public async Task ReceiveYoutubeCookies()
     {
@@ -68,6 +70,13 @@ public class ApiController : WebApiController
     [Route(HttpVerbs.Get, "/getvideo")]
     public async Task GetVideo()
     {
+        if(!Enabled)
+        {
+            Log.Warning("API is disabled, ignoring request.");
+            HttpContext.Response.StatusCode = 403;
+            await HttpContext.SendStringAsync("API is disabled.", "text/plain", Encoding.UTF8);
+            return;
+        }
         // escape double quotes for our own safety
         var requestUrl = Request.QueryString["url"]?.Replace("\"", "%22").Trim();
         var avPro = string.Compare(Request.QueryString["avpro"], "true", StringComparison.OrdinalIgnoreCase) == 0;
