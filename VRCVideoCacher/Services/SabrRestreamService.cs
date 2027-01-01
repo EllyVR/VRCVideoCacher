@@ -123,7 +123,7 @@ public static class SabrRestreamService
         if (videoInfo.UrlType != UrlType.YouTube || string.IsNullOrEmpty(videoInfo.VideoId))
             return null;
 
-        var videoId = videoInfo.VideoId;
+        var videoId = SessionKey(videoInfo);
 
         if (Sessions.TryGetValue(videoId, out var existing))
         {
@@ -160,7 +160,7 @@ public static class SabrRestreamService
             // "that video doesn't exist". Genuine failures (PO token, no formats, muxer) still error out.
             if (UnavailableVideoCache.IsUnavailabilityError(ex.Message))
             {
-                UnavailableVideoCache.Mark(videoId);
+                UnavailableVideoCache.Mark(videoInfo.VideoId);
                 Log.Information("SABR: YouTube video {VideoId} is unavailable; not restreaming it", videoId);
             }
             else
@@ -180,15 +180,22 @@ public static class SabrRestreamService
     /// that only makes sense for a finite video — above all queueing a cache download, which for a
     /// livestream would never finish.
     /// </summary>
-    public static bool IsLiveSession(string videoId) =>
-        Sessions.TryGetValue(videoId, out var session) && session is SabrLiveSession;
+    public static bool IsLiveSession(VideoInfo videoInfo) =>
+        Sessions.TryGetValue(SessionKey(videoInfo), out var session) && session is SabrLiveSession;
+
+    /// <summary>
+    /// What a session is known by. Normally the video id, but every channel's <c>/live</c> page has the same
+    /// placeholder id, "live" (see YouTubeHandler), so those go by URL or two channels would share a session.
+    /// </summary>
+    private static string SessionKey(VideoInfo videoInfo) =>
+        videoInfo.VideoId == "live" ? VideoId.HashUrl(videoInfo.VideoUrl) : videoInfo.VideoId;
 
     private static string PlaybackUrlFor(string videoId) =>
         $"{ConfigManager.Config.YtdlpWebServerUrl.TrimEnd('/')}/hls/{videoId}/{HlsPlaylist.PlaylistName}";
 
     private static async Task<ISabrSession?> StartSessionAsync(VideoInfo videoInfo)
     {
-        var videoId = videoInfo.VideoId;
+        var videoId = SessionKey(videoInfo);
 
         var maxHeight = ConfigManager.Config.YouTubeMaxResolution;
 
@@ -217,7 +224,9 @@ public static class SabrRestreamService
         var session = await SabrHlsSession.StartAsync(videoId, videoInfo.VideoUrl, maxHeight, HlsRootPath,
             YtdlManager.YtdlPath, YtdlManager.FfmpegPath, cookies, Log, source);
 
-        if (CacheConverges)
+        // A /live page that turned out to be a finished video has no id to cache it under here. The normal
+        // download queued on teardown looks up the real one.
+        if (CacheConverges && videoInfo.VideoId != "live")
             session.OnFullyFetched = WriteCacheFileAsync;
 
         return session;

@@ -194,7 +194,7 @@ public class ApiController : WebApiController
                 // Never queue a livestream: it has no end, and the download worker is a single serial
                 // thread, so one live job blocks every other cache download indefinitely.
                 if (ConfigManager.Config.CacheYouTube && !SabrRestreamService.CacheConverges
-                    && !SabrRestreamService.IsLiveSession(videoInfo.VideoId))
+                    && !SabrRestreamService.IsLiveSession(videoInfo))
                     VideoDownloader.QueueDownload(videoInfo);
                 return;
             }
@@ -237,7 +237,7 @@ public class ApiController : WebApiController
                         await HttpContext.SendStringAsync(restreamUrl, "text/plain", Encoding.UTF8);
                         // Still cache in the background so the next play is a direct cache hit — unless it
                         // is a live broadcast, which can never be "fully" downloaded.
-                        if (ConfigManager.Config.CacheYouTube && !SabrRestreamService.IsLiveSession(videoInfo.VideoId))
+                        if (ConfigManager.Config.CacheYouTube && !SabrRestreamService.IsLiveSession(videoInfo))
                             VideoDownloader.QueueDownload(videoInfo);
                         return;
                     }
