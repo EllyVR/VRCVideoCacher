@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using Serilog;
+using VRCVideoCacher.Utils;
 
 namespace VRCVideoCacher.Services.Sabr;
 
@@ -79,6 +80,9 @@ internal sealed class SabrClient(HttpClient http, SabrSource source, ILogger log
     // a row, the stream is stuck and we should fail loudly rather than spin.
     private const int MaxEmptyResponses = 3;
     private const int MaxTransportRetries = 10;
+    // A connection that dies without being closed (Wi-Fi drop, sleep) never errors on its own, and the
+    // HttpClient timeout does not cover the body. Silence for this long counts as a transport failure.
+    private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(30);
     private const int MaxReloads = 3;
     // A VOD ad makes the server withhold content for a few backoff cycles; allow enough waits to sit
     // through one before we call it a stall.
@@ -229,7 +233,7 @@ internal sealed class SabrClient(HttpClient http, SabrSource source, ILogger log
                 gotSegments = await RequestAsync(ct);
                 transportRetries = 0;
             }
-            catch (Exception ex) when (ex is HttpRequestException or IOException && transportRetries < MaxTransportRetries)
+            catch (Exception ex) when (ex is HttpRequestException or IOException or TimeoutException && transportRetries < MaxTransportRetries)
             {
                 // A retry re-sends an identical request — the protocol is idempotent at request level,
                 // because our buffered_ranges already tell the server exactly what we have.
@@ -339,10 +343,10 @@ internal sealed class SabrClient(HttpClient http, SabrSource source, ILogger log
         // Identity encoding: the UMP framing is already the transport, and gzip only gets in the way.
         request.Headers.AcceptEncoding.ParseAdd("identity");
 
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var response = await SendAsync(request, ct);
         response.EnsureSuccessStatusCode();
 
-        await using var body = await response.Content.ReadAsStreamAsync(ct);
+        await using var body = new ProgressStream(await response.Content.ReadAsStreamAsync(ct), null, _ => { }, StallTimeout);
 
         var partials = new Dictionary<uint, PartialSegment>();
         var newSegments = false;
@@ -469,6 +473,20 @@ internal sealed class SabrClient(HttpClient http, SabrSource source, ILogger log
             await ReloadAsync(attestationRequired, ct);
 
         return newSegments;
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(StallTimeout);
+        try
+        {
+            return await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException($"No response from the SABR server within {StallTimeout.TotalSeconds:0}s.");
+        }
     }
 
     /// <summary>
