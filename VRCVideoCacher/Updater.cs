@@ -35,14 +35,24 @@ public class Updater
             Log.Information("Running in dev mode. Skipping update check.");
             return;
         }
-        using var response = await HttpClient.GetAsync(UpdateUrl);
-        if (!response.IsSuccessStatusCode)
+        GitHubRelease? latestRelease;
+        try
         {
-            Log.Warning("Failed to check for updates.");
+            using var response = await HttpClient.GetAsync(UpdateUrl);
+            if (!response.IsSuccessStatusCode)
+            {
+                Log.Warning("Failed to check for updates.");
+                return;
+            }
+            var data = await response.Content.ReadAsStringAsync();
+            latestRelease = JsonConvert.DeserializeObject<GitHubRelease>(data);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            // Being offline must not stop the rest of startup.
+            Log.Warning("Failed to check for updates: {Error}", ex.Message);
             return;
         }
-        var data = await response.Content.ReadAsStringAsync();
-        var latestRelease = JsonConvert.DeserializeObject<GitHubRelease>(data);
         if (latestRelease == null)
         {
             Console.Error.WriteLine("Failed to parse update response.");
