@@ -25,13 +25,12 @@ public class TempDir : IDisposable
         if (_disposed) return;
         try
         {
-            // Assume the temporary subdirectory still exists but is empty.
-            _di.Delete(false);
+            // A failed download leaves its partial files behind, which can be several GB.
+            _di.Delete(true);
         }
         catch
         {
-            // If we couldn't delete it (e.g. because it wasn't empty), then leave it around for debugging. The OS will
-            // eventually clean this up for us.
+            // If we couldn't delete it (e.g. because a file is still open), there is nothing more we can do here.
         }
         _disposed = true;
     }
