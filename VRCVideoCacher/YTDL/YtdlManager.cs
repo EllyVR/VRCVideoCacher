@@ -137,25 +137,41 @@ public class YtdlManager
         // ReSharper disable once FunctionNeverReturns
     }
 
+    /// <summary>
+    /// Fetches a release, or returns null if GitHub can't be reached. Doesn't throw: startup and the hourly
+    /// update check have to carry on with the tools that are already installed.
+    /// </summary>
+    private static async Task<GitHubRelease?> GetReleaseAsync(string url, string tool)
+    {
+        try
+        {
+            using var response = await HttpClient.GetAsync(url);
+            if (!response.IsSuccessStatusCode)
+            {
+                Log.Warning("Failed to get latest {Tool} release: {ResponseStatusCode}", tool, response.StatusCode);
+                return null;
+            }
+            var json = JsonConvert.DeserializeObject<GitHubRelease>(await response.Content.ReadAsStringAsync());
+            if (json == null)
+                Log.Error("Failed to parse {Tool} release response.", tool);
+            return json;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            Log.Warning("Failed to get latest {Tool} release: {Error}", tool, ex.Message);
+            return null;
+        }
+    }
+
     public static async Task TryDownloadYtdlp()
     {
         if (!Directory.Exists(Program.UtilsPath))
             throw new Exception("Failed to get Utils path");
 
         Log.Information("Checking for YT-DLP updates...");
-        using var response = await HttpClient.GetAsync(YtdlpApiUrl);
-        if (!response.IsSuccessStatusCode)
-        {
-            Log.Warning("Failed to check for YT-DLP updates.");
-            return;
-        }
-        var data = await response.Content.ReadAsStringAsync();
-        var json = JsonConvert.DeserializeObject<GitHubRelease>(data);
+        var json = await GetReleaseAsync(YtdlpApiUrl, "YT-DLP");
         if (json == null)
-        {
-            Log.Error("Failed to parse YT-DLP update response.");
             return;
-        }
 
         var currentYtdlVersion = Versions.CurrentVersion.Ytdlp;
         if (!File.Exists(YtdlPath))
@@ -186,19 +202,9 @@ public class YtdlManager
         if (!Directory.Exists(Program.UtilsPath))
             throw new Exception("Failed to get Utils path");
 
-        using var apiResponse = await HttpClient.GetAsync(DenoApiUrl);
-        if (!apiResponse.IsSuccessStatusCode)
-        {
-            Log.Warning("Failed to get latest ffmpeg release: {ResponseStatusCode}", apiResponse.StatusCode);
-            return;
-        }
-        var data = await apiResponse.Content.ReadAsStringAsync();
-        var json = JsonConvert.DeserializeObject<GitHubRelease>(data);
+        var json = await GetReleaseAsync(DenoApiUrl, "Deno");
         if (json == null)
-        {
-            Log.Error("Failed to parse deno release response.");
             return;
-        }
 
         var currentDenoVersion = Versions.CurrentVersion.Deno;
         if (!File.Exists(DenoPath))
@@ -307,13 +313,16 @@ public class YtdlManager
     private static async Task TryDownloadDenoFallback(string assetName, StatusActivity activity)
     {
         Log.Warning("Falling back to Deno version check via text file.");
-        using var response = await HttpClient.GetAsync(DenoFallBackVersionURL);
-        if (!response.IsSuccessStatusCode)
+        string latestVersion;
+        try
         {
-            Log.Warning("Failed to get latest Deno version: {ResponseStatusCode}", response.StatusCode);
+            latestVersion = (await HttpClient.GetStringAsync(DenoFallBackVersionURL)).Trim();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            Log.Warning("Failed to get latest Deno version: {Error}", ex.Message);
             return;
         }
-        var latestVersion = (await response.Content.ReadAsStringAsync()).Trim();
         var url = $"{DenoFallBackDownloadURL}{latestVersion}/{assetName}";
 
         async Task DownloadAsync()
@@ -365,19 +374,9 @@ public class YtdlManager
         if (!Directory.Exists(Program.UtilsPath))
             throw new Exception("Failed to get Utils path");
 
-        using var apiResponse = await HttpClient.GetAsync(OperatingSystem.IsWindows() ? FfmpegApiUrl : FfmpegNightlyApiUrl);
-        if (!apiResponse.IsSuccessStatusCode)
-        {
-            Log.Warning("Failed to get latest ffmpeg release: {ResponseStatusCode}", apiResponse.StatusCode);
-            return;
-        }
-        var data = await apiResponse.Content.ReadAsStringAsync();
-        var json = JsonConvert.DeserializeObject<GitHubRelease>(data);
+        var json = await GetReleaseAsync(OperatingSystem.IsWindows() ? FfmpegApiUrl : FfmpegNightlyApiUrl, "FFmpeg");
         if (json == null)
-        {
-            Log.Error("Failed to parse ffmpeg release response.");
             return;
-        }
 
         var currentffmpegVersion = Versions.CurrentVersion.Ffmpeg;
         if (!File.Exists(FfmpegPath))
