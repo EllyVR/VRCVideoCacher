@@ -36,6 +36,7 @@ internal sealed class SabrLiveSession : ISabrSession
     private readonly string _videoId;
     private readonly string _dir;
     private readonly SabrSource _source;
+    private readonly Func<CancellationToken, Task<SabrSource>> _reload;
     private readonly SabrSegmentMuxer _muxer;
     private readonly ILogger _log;
 
@@ -66,17 +67,18 @@ internal sealed class SabrLiveSession : ISabrSession
     public void Touch() => _lastAccess = DateTime.UtcNow;
 
     private SabrLiveSession(string videoId, string dir, SabrSource source,
-        SabrSegmentMuxer muxer, ILogger log)
+        Func<CancellationToken, Task<SabrSource>> reload, SabrSegmentMuxer muxer, ILogger log)
     {
         _videoId = videoId;
         _dir = dir;
         _source = source;
+        _reload = reload;
         _muxer = muxer;
         _log = log;
     }
 
     public static async Task<SabrLiveSession> StartAsync(string videoId, SabrSource source, string rootDir,
-        string ffmpegPath, ILogger log)
+        string ffmpegPath, ILogger log, Func<CancellationToken, Task<SabrSource>> reload)
     {
         var dir = Path.Combine(rootDir, videoId);
         if (Directory.Exists(dir))
@@ -84,7 +86,7 @@ internal sealed class SabrLiveSession : ISabrSession
         Directory.CreateDirectory(Path.Combine(dir, RawVideoDir));
         Directory.CreateDirectory(Path.Combine(dir, RawAudioDir));
 
-        var session = new SabrLiveSession(videoId, dir, source,
+        var session = new SabrLiveSession(videoId, dir, source, reload,
             new SabrSegmentMuxer(ffmpegPath, log), log);
 
         var sw = Stopwatch.StartNew();
@@ -123,7 +125,7 @@ internal sealed class SabrLiveSession : ISabrSession
             // No timeout: a live fetch runs for as long as the broadcast does. The VOD session caps its
             // HttpClient at 15 minutes, which would silently kill a longer stream.
             using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-            var client = new SabrClient(http, _source, _log) { OnFragment = WriteFragmentAsync };
+            var client = new SabrClient(http, _source, _log, _reload) { OnFragment = WriteFragmentAsync };
 
             await client.DownloadAsync(Stream.Null, Stream.Null, SabrClient.LiveEdgeStartMs, ct: ct);
             Ended = client.BroadcastEnded;
