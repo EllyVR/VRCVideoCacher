@@ -260,6 +260,14 @@ public class ApiController : WebApiController
                 Log.Warning("Prefetch failed with AVPro, retrying without AVPro.");
                 avPro = false;
                 (response, success) = await VideoId.GetUrl(videoInfo, avPro);
+                if (!success)
+                {
+                    // The response is yt-dlp's error message here, not a URL.
+                    Log.Warning("Get URL: {Error}", response);
+                    HttpContext.Response.StatusCode = 500;
+                    await HttpContext.SendStringAsync(response, "text/plain", Encoding.UTF8);
+                    return;
+                }
                 await VideoTools.Prefetch(response, YoutubePrefetchMaxRetries);
             }
         }
