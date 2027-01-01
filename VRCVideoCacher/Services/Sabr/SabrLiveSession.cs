@@ -50,6 +50,9 @@ internal sealed class SabrLiveSession : ISabrSession
     public TimeSpan IdleFor => DateTime.UtcNow - _lastAccess;
     public bool Ended { get; private set; }
 
+    /// <summary>What stopped the fetch, or null while it is fine. The fetch does not come back from this.</summary>
+    public Exception? Failure { get; private set; }
+
     /// <summary>
     /// Fragments received so far. Exposed so a test can prove the fetch actually STOPS on teardown —
     /// an unwatched live session that keeps pulling the broadcast is pure wasted bandwidth, and nothing
@@ -97,14 +100,16 @@ internal sealed class SabrLiveSession : ISabrSession
         {
             if (session._video.Count >= 2 && session._audio.Count >= 2)
                 break;
-            if (session._fill.IsFaulted)
-                await session._fill; // surface the real failure
+            if (session.Failure != null)
+                break;
             await Task.Delay(200);
         }
 
         if (session._video.Count < 2)
         {
             session.Dispose();
+            if (session.Failure is { } failure)
+                throw new SabrException($"Live SABR session for {videoId} failed to start: {failure.Message}");
             throw new SabrException($"Live SABR session for {videoId} produced no media within {StartTimeout.TotalSeconds:0}s");
         }
 
@@ -137,6 +142,7 @@ internal sealed class SabrLiveSession : ISabrSession
         catch (Exception ex)
         {
             _log.Error(ex, "SABR LIVE {VideoId}: fill failed", _videoId);
+            Failure = ex;
         }
     }
 
