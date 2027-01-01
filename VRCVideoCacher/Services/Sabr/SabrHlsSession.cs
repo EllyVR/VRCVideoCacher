@@ -361,6 +361,14 @@ internal sealed class SabrHlsSession : ISabrSession
                 _videoId, segment, startMs / 1000.0, _fillHead);
             await StartFillAsync(startMs);
         }
+        // Nothing is running that could still deliver it: the fill failed, e.g. on a network outage. Have()
+        // is checked again because the fill may have finished successfully since the first check.
+        else if (!_isFetching && !Have())
+        {
+            _log.Information("SABR {VideoId}: fill stopped at {Head}, restarting it at segment {Segment} ({Start:0.0}s)",
+                _videoId, _fillHead, segment, startMs / 1000.0);
+            await StartFillAsync(startMs);
+        }
 
         var deadline = DateTime.UtcNow + FragmentWaitTimeout;
         while (DateTime.UtcNow < deadline)
