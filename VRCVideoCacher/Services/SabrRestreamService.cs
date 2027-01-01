@@ -246,9 +246,9 @@ public static class SabrRestreamService
         if (File.Exists(filePath))
             return;
 
+        var temp = Path.Join(CacheManager.CachePath, videoId + CacheManager.UnfinishedSuffix);
         try
         {
-            var temp = filePath + ".part";
             await session.WriteCompleteFileAsync(temp);
             File.Move(temp, filePath, overwrite: true);
 
@@ -258,6 +258,7 @@ public static class SabrRestreamService
         catch (Exception ex)
         {
             Log.Error(ex, "Failed to write the cache file for {VideoId}", videoId);
+            CacheManager.TryDeleteUnfinished(temp);
         }
     }
 
