@@ -125,7 +125,7 @@ public static class SabrRestreamService
 
         var videoId = videoInfo.VideoId;
 
-        if (Sessions.TryGetValue(videoId, out var existing))
+        if (Sessions.TryGetValue(videoId, out var existing) && !HasStopped(existing))
         {
             existing.Touch();
             return PlaybackUrlFor(videoId);
@@ -183,12 +183,23 @@ public static class SabrRestreamService
     public static bool IsLiveSession(string videoId) =>
         Sessions.TryGetValue(videoId, out var session) && session is SabrLiveSession;
 
+    /// <summary>A live session whose fetch is over. It can't pick up again, so it must not be reused.</summary>
+    private static bool HasStopped(ISabrSession session) =>
+        session is SabrLiveSession { Ended: true } or SabrLiveSession { Failure: not null };
+
     private static string PlaybackUrlFor(string videoId) =>
         $"{ConfigManager.Config.YtdlpWebServerUrl.TrimEnd('/')}/hls/{videoId}/{HlsPlaylist.PlaylistName}";
 
     private static async Task<ISabrSession?> StartSessionAsync(VideoInfo videoInfo)
     {
         var videoId = videoInfo.VideoId;
+
+        // The new session writes to the same directory, so the old one has to go first.
+        if (Sessions.TryGetValue(videoId, out var stopped) && HasStopped(stopped))
+        {
+            Sessions.TryRemove(videoId, out _);
+            stopped.Dispose();
+        }
 
         var maxHeight = ConfigManager.Config.YouTubeMaxResolution;
 
