@@ -19,6 +19,9 @@ public class CacheManager
     private static readonly ConcurrentDictionary<string, VideoCache> CachedAssets = new();
     public static readonly string CachePath;
 
+    /// <summary>What a streamed video is called until it is completely written.</summary>
+    public const string UnfinishedSuffix = ".mp4.part";
+
     // Events for UI
     public static event Action<string, CacheChangeType>? OnCacheChanged;
 
@@ -48,7 +51,25 @@ public class CacheManager
         foreach (var path in files)
         {
             var file = Path.GetFileName(path);
+            // Left behind when the app was closed while writing a streamed video to the cache.
+            if (file.EndsWith(UnfinishedSuffix, StringComparison.Ordinal))
+            {
+                TryDeleteUnfinished(path);
+                continue;
+            }
             AddToCache(file);
+        }
+    }
+
+    public static void TryDeleteUnfinished(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning("Failed to delete unfinished file {Path}: {Error}", path, ex.Message);
         }
     }
 
