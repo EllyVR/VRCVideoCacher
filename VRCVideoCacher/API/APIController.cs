@@ -294,7 +294,7 @@ public class ApiController : WebApiController
         await HttpContext.SendStringAsync("Video unavailable.", "text/plain", Encoding.UTF8);
     }
 
-    private static (bool isCached, string filePath, string fileName) GetCachedFile(string videoId, bool avPro)
+    internal static (bool isCached, string filePath, string fileName) GetCachedFile(string videoId, bool avPro)
     {
         if (avPro)
         {

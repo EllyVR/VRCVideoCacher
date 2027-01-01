@@ -4,6 +4,7 @@ using System.Net;
 using System.Text;
 using Jeek.Avalonia.Localization;
 using Serilog;
+using VRCVideoCacher.API;
 using VRCVideoCacher.Models;
 using VRCVideoCacher.Services;
 using VRCVideoCacher.Utils;
@@ -48,6 +49,14 @@ public class VideoDownloader
             DownloadQueue.TryDequeue(out var queueItem);
             if (queueItem == null)
                 continue;
+
+            // Same lookup as for playback: if that finds a file, a new download would never be used.
+            if (ApiController.GetCachedFile(queueItem.VideoId, queueItem.DownloadFormat == DownloadFormat.MKV).isCached)
+            {
+                Log.Information("Already cached, skipping download: {VideoId}", queueItem.VideoId);
+                OnQueueChanged?.Invoke();
+                continue;
+            }
 
             _currentDownload = queueItem;
             OnDownloadStarted?.Invoke(queueItem);
