@@ -109,6 +109,15 @@ public class CacheManager
         TryFlushCache();
     }
 
+    /// <summary>Marks a cached file as just used, so it is the last in line to be evicted.</summary>
+    public static void MarkPlayed(string fileName)
+    {
+        var now = DateTime.UtcNow;
+        File.SetLastWriteTimeUtc(Path.Join(CachePath, fileName), now);
+        if (CachedAssets.TryGetValue(fileName, out var cache))
+            cache.LastModified = now;
+    }
+
     private static long GetCacheSize()
     {
         var totalSize = 0L;

@@ -144,10 +144,10 @@ public class ApiController : WebApiController
             return;
         }
 
-        var (isCached, filePath, fileName) = GetCachedFile(videoInfo.VideoId, avPro);
+        var (isCached, _, fileName) = GetCachedFile(videoInfo.VideoId, avPro);
         if (isCached)
         {
-            File.SetLastWriteTimeUtc(filePath, DateTime.UtcNow);
+            CacheManager.MarkPlayed(fileName);
             var url = $"{ConfigManager.Config.YtdlpWebServerUrl}/{fileName}";
             Log.Information("Responding with Cached URL: {URL}", url);
             await HttpContext.SendStringAsync(url, "text/plain", Encoding.UTF8);
