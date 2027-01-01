@@ -71,6 +71,26 @@ public class YtdlManager
     }
 
 
+    /// <summary>
+    /// Writes a tool next to its final path and only replaces the installed copy once it is complete, so an
+    /// interrupted download can't leave us without a working one.
+    /// </summary>
+    private static async Task InstallToolAsync(Stream source, string path)
+    {
+        var temp = path + ".tmp";
+        try
+        {
+            await using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+                await source.CopyToAsync(output);
+            FileTools.MarkFileExecutable(temp);
+            File.Move(temp, path, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temp);
+        }
+    }
+
     static YtdlManager()
     {
         CookiesPath = Path.Join(Program.DataPath, "youtube_cookies.txt");
@@ -276,10 +296,8 @@ public class YtdlManager
 
                     Log.Debug("Extracting file {Name} ({Size} bytes)", reader.Entry.Key, reader.Entry.Size);
                     var path = Path.Join(Program.UtilsPath, reader.Entry.Key);
-                    await using var outputStream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
                     await using var entryStream = await reader.OpenEntryStreamAsync();
-                    await entryStream.CopyToAsync(outputStream);
-                    FileTools.MarkFileExecutable(path);
+                    await InstallToolAsync(entryStream, path);
                     Versions.CurrentVersion.Deno = json.tag_name;
                     Versions.Save();
                     Log.Information("Deno downloaded and extracted.");
@@ -333,10 +351,8 @@ public class YtdlManager
 
                     Log.Debug("Extracting file {Name} ({Size} bytes)", reader.Entry.Key, reader.Entry.Size);
                     var path = Path.Join(Program.UtilsPath, reader.Entry.Key);
-                    await using var outputStream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
                     await using var entryStream = await reader.OpenEntryStreamAsync();
-                    await entryStream.CopyToAsync(outputStream);
-                    FileTools.MarkFileExecutable(path);
+                    await InstallToolAsync(entryStream, path);
                     Versions.CurrentVersion.Deno = latestVersion;
                     Versions.Save();
                     Log.Information("Deno downloaded and extracted.");
@@ -459,10 +475,8 @@ public class YtdlManager
                     var fileName = Path.GetFileName(reader.Entry.Key);
                     Log.Debug("Extracting file {Name} ({Size} bytes)", fileName, reader.Entry.Size);
                     var path = Path.Join(Program.UtilsPath, fileName);
-                    await using var outputStream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
                     await using var entryStream = await reader.OpenEntryStreamAsync();
-                    await entryStream.CopyToAsync(outputStream);
-                    FileTools.MarkFileExecutable(path);
+                    await InstallToolAsync(entryStream, path);
                     success = true;
                 }
             }
@@ -541,8 +555,7 @@ public class YtdlManager
                 await using var stream = new ProgressStream(
                     await response.Content.ReadAsStreamAsync(), response.Content.Headers.ContentLength,
                     activity.Report, DownloadStallTimeout);
-                await using var fileStream = new FileStream(YtdlPath, FileMode.Create, FileAccess.Write, FileShare.None);
-                await stream.CopyToAsync(fileStream);
+                await InstallToolAsync(stream, YtdlPath);
             }
 
             try
@@ -556,7 +569,6 @@ public class YtdlManager
             }
 
             Log.Information("Downloaded YT-DLP.");
-            FileTools.MarkFileExecutable(YtdlPath);
             // Must match what TryDownloadYtdlp compares against, or every check re-downloads.
             Versions.CurrentVersion.Ytdlp = string.IsNullOrEmpty(json.name) ? json.tag_name : json.name;
             Versions.Save();
