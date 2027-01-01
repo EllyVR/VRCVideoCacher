@@ -22,7 +22,15 @@ public static class YtdlCookieJar
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
-    /// <summary>Hold this for the whole lifetime of a yt-dlp process, from Start until it has exited.</summary>
+    /// <summary>
+    /// Hold this for the whole lifetime of a yt-dlp process, from Start until it has exited. Only waits if the
+    /// command line uses cookies: without them there is no jar to protect, and a download that takes minutes
+    /// would keep every other video from loading.
+    /// </summary>
+    public static async Task<IDisposable?> AcquireForAsync(string ytdlpArguments, CancellationToken ct = default) =>
+        ytdlpArguments.Contains("--cookies") ? await AcquireAsync(ct) : null;
+
+    /// <summary>Hold this while writing the jar. For a yt-dlp process, use <see cref="AcquireForAsync"/>.</summary>
     public static async Task<IDisposable> AcquireAsync(CancellationToken ct = default)
     {
         await Gate.WaitAsync(ct);

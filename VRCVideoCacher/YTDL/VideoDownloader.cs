@@ -216,7 +216,7 @@ public class VideoDownloader
         // yt-dlp rewrites the cookie jar on exit; overlapping this download with a URL resolution
         // corrupts the session and gets us bot-checked. See YtdlCookieJar.
         string error;
-        using (await YtdlCookieJar.AcquireAsync())
+        using (await YtdlCookieJar.AcquireForAsync(process.StartInfo.Arguments))
         {
             process.Start();
             var stderr = process.StandardError.ReadToEndAsync();
