@@ -232,13 +232,24 @@ public class FileTools
                 Log.Information("YT-DLP is already patched.");
                 return true;
             }
-            if (File.Exists(backupPath))
+            // We mark our stub read-only. If there is a backup as well, this is the stub of an older version that
+            // was never restored (crash, kill), and the backup is still the original. Don't replace it.
+            if (File.Exists(backupPath) && File.GetAttributes(ytdlPath).HasFlag(FileAttributes.ReadOnly))
             {
-                File.SetAttributes(backupPath, FileAttributes.Normal);
-                File.Delete(backupPath);
+                File.SetAttributes(ytdlPath, FileAttributes.Normal);
+                File.Delete(ytdlPath);
+                Log.Information("Replacing the YT-DLP stub of an older version.");
             }
-            File.Move(ytdlPath, backupPath);
-            Log.Information("Backed up YT-DLP.");
+            else
+            {
+                if (File.Exists(backupPath))
+                {
+                    File.SetAttributes(backupPath, FileAttributes.Normal);
+                    File.Delete(backupPath);
+                }
+                File.Move(ytdlPath, backupPath);
+                Log.Information("Backed up YT-DLP.");
+            }
         }
         using var stream = Program.GetYtDlpStub(useLinuxStub);
         using var fileStream = File.Create(ytdlPath);
