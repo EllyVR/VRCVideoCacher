@@ -19,6 +19,8 @@ public class VideoDownloader
     {
         DefaultRequestHeaders = { { "User-Agent", "VRCVideoCacher" } }
     };
+    // HttpClient.Timeout doesn't cover the body with ResponseHeadersRead, so this is what ends a dead download.
+    private static readonly TimeSpan DownloadStallTimeout = TimeSpan.FromSeconds(60);
     private static readonly ConcurrentQueue<VideoInfo> DownloadQueue = new();
 
     // Events for UI
@@ -349,20 +351,23 @@ public class VideoDownloader
 
         Log.Information("Downloading Video: {URL}", videoInfo.VideoUrl);
         var url = videoInfo.VideoUrl;
-        var response = await HttpClient.GetAsync(url);
+        var response = await HttpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
         if (response.StatusCode == HttpStatusCode.Redirect)
         {
             Log.Information("Redirected to: {URL}", response.Headers.Location);
             url = response.Headers.Location?.ToString();
-            response = await HttpClient.GetAsync(url);
+            response.Dispose();
+            response = await HttpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
         }
         if (!response.IsSuccessStatusCode)
         {
             Log.Error("Failed to download video: {URL}", url);
+            response.Dispose();
             return false;
         }
 
-        await using var stream = await response.Content.ReadAsStreamAsync();
+        await using var stream = new ProgressStream(await response.Content.ReadAsStreamAsync(), null, _ => { },
+            DownloadStallTimeout);
         await using var fileStream = new FileStream(tempDownloadMp4Path, FileMode.Create, FileAccess.Write, FileShare.None);
         await stream.CopyToAsync(fileStream);
         fileStream.Close();
