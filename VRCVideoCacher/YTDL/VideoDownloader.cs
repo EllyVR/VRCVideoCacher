@@ -300,9 +300,10 @@ public class VideoDownloader
         process.StartInfo.Arguments = $"-q --ignore-config -o \"{tempDownloadMp4Path}\" --remux-video mp4 {urlArg}";
         Log.Information("Downloading VRDancing Video: {Args}", process.StartInfo.Arguments);
         process.Start();
+        // Read while it runs: yt-dlp blocks once the pipe is full, and would then never exit.
+        var stderr = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
-        var error = await process.StandardError.ReadToEndAsync();
-        error = error.Trim();
+        var error = (await stderr).Trim();
         if (process.ExitCode != 0)
         {
             Log.Error("Failed to download VRDancing Video: {exitCode} {URL} {error}", process.ExitCode, url, error);
