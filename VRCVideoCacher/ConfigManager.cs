@@ -34,7 +34,10 @@ public class ConfigManager
         }
         catch (Exception ex)
         {
-            Log.Error(ex, "Failed to load config, creating new one...");
+            // The new config is saved over this one below, so keep a copy the user can fix and put back.
+            var backupPath = $"{ConfigFilePath}.bak";
+            File.Copy(ConfigFilePath, backupPath, overwrite: true);
+            Log.Error(ex, "Failed to load config, creating new one. The old one was kept as {BackupPath}", backupPath);
         }
 
         if (Config == null)
