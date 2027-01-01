@@ -81,8 +81,8 @@ public partial class CacheItemViewModel : ViewModelBase
     [RelayCommand]
     private void Delete()
     {
-        CacheManager.DeleteCacheItem(FileName);
-        OnDeleted?.Invoke(this);
+        if (CacheManager.DeleteCacheItem(FileName))
+            OnDeleted?.Invoke(this);
     }
 
     private static string FormatSize(long bytes)

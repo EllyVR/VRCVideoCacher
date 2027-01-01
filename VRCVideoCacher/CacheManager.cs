@@ -70,7 +70,12 @@ public class CacheManager
             var filePath = Path.Join(CachePath, oldestFile.Value.FileName);
             if (File.Exists(filePath))
             {
-                File.Delete(filePath);
+                if (!TryDeleteFile(filePath))
+                {
+                    // Still being played. Make room with the next oldest and get this one another time.
+                    oldestFiles.RemoveAt(0);
+                    continue;
+                }
                 cacheSize -= oldestFile.Value.Size;
 
                 // delete thumbnail if not in recent history
@@ -84,6 +89,21 @@ public class CacheManager
             }
             CachedAssets.TryRemove(oldestFile.Key, out _);
             oldestFiles.RemoveAt(0);
+        }
+    }
+
+    /// <summary>Deletes a cached file. False if that isn't possible right now: Windows locks a file while it is played.</summary>
+    private static bool TryDeleteFile(string filePath)
+    {
+        try
+        {
+            File.Delete(filePath);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning("Could not delete {FilePath}: {Error}", filePath, ex.Message);
+            return false;
         }
     }
 
@@ -128,16 +148,19 @@ public class CacheManager
 
     public static int GetCachedVideoCount() => CachedAssets.Count;
 
-    public static void DeleteCacheItem(string fileName)
+    /// <returns>False if the file is still there.</returns>
+    public static bool DeleteCacheItem(string fileName)
     {
         var filePath = Path.Join(CachePath, fileName);
         if (!File.Exists(filePath))
-            return;
+            return true;
 
-        File.Delete(filePath);
+        if (!TryDeleteFile(filePath))
+            return false;
         CachedAssets.TryRemove(fileName, out _);
         OnCacheChanged?.Invoke(fileName, CacheChangeType.Removed);
         Log.Information("Deleted cached video: {FileName}", fileName);
+        return true;
     }
 
     public static void ClearCache()
@@ -168,7 +191,9 @@ public class CacheManager
                 Log.Error("Failed to delete {FileName}: {Error}", fileName, ex.ToString());
             }
         }
-        CachedAssets.Clear();
+        // Whatever could not be deleted still takes up space, so it has to stay listed.
+        foreach (var fileName in files.Where(f => !File.Exists(Path.Join(CachePath, f))))
+            CachedAssets.TryRemove(fileName, out _);
         OnCacheChanged?.Invoke(string.Empty, CacheChangeType.Cleared);
         Log.Information("Cache cleared");
     }
