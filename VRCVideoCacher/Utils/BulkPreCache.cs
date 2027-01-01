@@ -32,23 +32,36 @@ public class BulkPreCache
     {
         foreach (var url in ConfigManager.Config.PreCacheUrls)
         {
-            using var response = await HttpClient.GetAsync(url);
-            if (!response.IsSuccessStatusCode)
+            try
             {
-                Log.Information("Failed to download {Url}: {ResponseStatusCode}", url, response.StatusCode);
-                return;
+                await DownloadFileList(url);
             }
-
-            var content = await response.Content.ReadAsStringAsync();
-            var files = JsonConvert.DeserializeObject<List<DownloadInfo>>(content);
-            if (files == null || files.Count == 0)
+            catch (Exception ex)
             {
-                Log.Information("No files to download for {URL}", url);
-                return;
+                // Runs during startup, so a list that can't be loaded must not stop the rest of it.
+                Log.Error("Failed to pre-cache {URL}: {Error}", url, ex.Message);
             }
-            await DownloadVideos(files);
-            Log.Information("All {Count} files for {URL} are up to date.", files.Count, url);
         }
+    }
+
+    private static async Task DownloadFileList(string url)
+    {
+        using var response = await HttpClient.GetAsync(url);
+        if (!response.IsSuccessStatusCode)
+        {
+            Log.Information("Failed to download {Url}: {ResponseStatusCode}", url, response.StatusCode);
+            return;
+        }
+
+        var content = await response.Content.ReadAsStringAsync();
+        var files = JsonConvert.DeserializeObject<List<DownloadInfo>>(content);
+        if (files == null || files.Count == 0)
+        {
+            Log.Information("No files to download for {URL}", url);
+            return;
+        }
+        await DownloadVideos(files);
+        Log.Information("All {Count} files for {URL} are up to date.", files.Count, url);
     }
 
     private static async Task DownloadVideos(List<DownloadInfo> files)
@@ -83,7 +96,7 @@ public class BulkPreCache
                     await DownloadFile(file);
                 }
             }
-            catch (HttpRequestException ex)
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
             {
                 Log.Error("Error downloading {FileName}: {ExMessage}", file.FileName, ex.ToString());
             }
