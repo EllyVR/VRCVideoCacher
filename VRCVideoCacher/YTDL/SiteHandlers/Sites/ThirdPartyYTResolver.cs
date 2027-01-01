@@ -37,7 +37,18 @@ public class ThirdPartyYTResolver : ISiteHandler
         for (var i = 0; i < maxHops; i++)
         {
             using var req = new HttpRequestMessage(HttpMethod.Head, current);
-            using var res = await _client.SendAsync(req);
+            HttpResponseMessage response;
+            try
+            {
+                response = await _client.SendAsync(req);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                // Only a check for redirects. The player may still be able to open the URL itself.
+                Log.Warning("Failed to check {URL} for redirects: {Error}", current, ex.Message);
+                break;
+            }
+            using var res = response;
 
             var location = res.Headers.Location;
             if (location == null)
