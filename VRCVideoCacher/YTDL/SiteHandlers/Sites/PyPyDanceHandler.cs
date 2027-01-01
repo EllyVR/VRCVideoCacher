@@ -30,6 +30,12 @@ public class PyPyDanceHandler : ISiteHandler
             }
 
             var finalUri = new Uri(videoUrl);
+            // The id is in the URL we get redirected to. Without a redirect it would be "video" for every song.
+            if (!result.IsSuccessStatusCode && finalUri == uri)
+            {
+                Log.Error("PypyDance lookup failed: {URL} Response: {Response}", url, result.StatusCode);
+                return null;
+            }
             var fileName = Path.GetFileName(finalUri.LocalPath);
             var videoId = !fileName.Contains('.') ? fileName : fileName.Split('.')[0];
 
