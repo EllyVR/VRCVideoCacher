@@ -211,7 +211,8 @@ public static class SabrRestreamService
             }
 
             return await SabrLiveSession.StartAsync(videoId, source, HlsRootPath,
-                YtdlManager.FfmpegPath, Log);
+                YtdlManager.FfmpegPath, Log,
+                ct => SabrExtractor.ExtractAsync(videoInfo.VideoUrl, maxHeight, YtdlManager.YtdlPath, cookies, Log, ct));
         }
 
         var session = await SabrHlsSession.StartAsync(videoId, videoInfo.VideoUrl, maxHeight, HlsRootPath,
